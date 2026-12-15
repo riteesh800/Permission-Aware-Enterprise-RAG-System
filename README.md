@@ -8,13 +8,13 @@ This project implements a full-stack, secure RAG platform where organizational d
 
 ## Key Features
 
-*   **Role-Based Access Control (RBAC) & Multi-Tenancy:** Distinct `ADMIN` and `EMPLOYEE` roles with tenant isolation, department-scoped roles, group/user ACLs, and explicit `DENY_READ` override.
-*   **Vector Search Engine & Hybrid Retrieval:** Leverages PostgreSQL with `pgvector` (or SQLite JSON vector storage) combined with Okapi BM25 lexical search, Reciprocal Rank Fusion, and optional keyword/cross-encoder reranking.
-*   **Comprehensive Document Support:** Parses and ingests PDF, DOCX (with heading section titles), XLSX (multi-sheet), CSV, TXT, and MD files (powered by `mupdf`, `jszip`/`fast-xml-parser`, `exceljs`, and `csv-parse`).
-*   **Admin Dashboard:** Interfaces for managing users, departments, document uploads/ingestion/re-indexing/ACLs, and viewing system-wide audit logs.
-*   **Employee Chat Interface:** Conversational interface for employees with session history, citations, authorized document downloads, and support for Ollama, OpenAI-compatible, or extractive LLM providers.
+*   **Role-Based Access Control (RBAC):** Distinct `ADMIN` and `EMPLOYEE` roles with specific permission scopes.
+*   **Vector Search Engine:** Leverages PostgreSQL with the `pgvector` extension for efficient semantic similarity search.
+*   **Comprehensive Document Support:** Parses and ingests a variety of formats including PDF, DOCX, XLSX, and CSV (powered by PyMuPDF, python-docx, and pandas).
+*   **Admin Dashboard:** Interfaces for managing users, handling document uploads/ingestion, and viewing system-wide audit logs.
+*   **Employee Chat Interface:** A conversational interface for employees to query the RAG system, complete with session history.
 *   **Audit Logging:** Tracks all critical user actions and system events for security and compliance.
-*   **Secure Authentication:** JWT-based authentication with Argon2id password hashing, refresh token rotation, double-submit CSRF protection, rate limiting, login throttling, and Gmail SMTP OTP flows.
+*   **Secure Authentication:** JWT-based authentication with secure Argon2 password hashing.
 
 ## Tech Stack
 
@@ -24,17 +24,19 @@ This project implements a full-stack, secure RAG platform where organizational d
 *   **Routing:** React Router DOM
 
 ### Backend
-*   **Runtime & Framework:** Node.js (v24+) with Fastify 5 and TypeScript
-*   **Database Drivers:** Built-in `node:sqlite` (SQLite) and `pg` + `pgvector` (PostgreSQL)
-*   **Authentication & Security:** `@node-rs/argon2`, `jsonwebtoken`, double-submit CSRF, `nodemailer`
-*   **ML / Embeddings & Reranking:** `@huggingface/transformers` (ONNX Runtime), Hash embeddings, OpenAI-compatible APIs
-*   **Testing:** Vitest
+*   **Framework:** FastAPI
+*   **Database ORM:** SQLAlchemy 2.0
+*   **Database Migration:** Alembic
+*   **Core Database:** PostgreSQL
+*   **Vector Storage:** pgvector
+*   **Authentication:** python-jose (JWT), argon2-cffi
 
 ## Getting Started
 
 ### Prerequisites
-*   Node.js (v24+ for built-in `node:sqlite`)
-*   PostgreSQL with `pgvector` (optional — SQLite works out of the box via `DATABASE_URL=sqlite:///./rag.db`)
+*   Node.js (v18+)
+*   Python 3.9+
+*   PostgreSQL (with the `pgvector` extension installed)
 
 ### Backend Setup
 
@@ -42,19 +44,22 @@ This project implements a full-stack, secure RAG platform where organizational d
     ```bash
     cd backend
     ```
-2.  Install dependencies:
+2.  Create and activate a virtual environment:
     ```bash
-    npm install
+    python -m venv .venv
+    # On Windows: .venv\Scripts\activate
+    # On macOS/Linux: source .venv/bin/activate
     ```
-3.  Configure Environment Variables:
-    *   Copy `.env.example` to `.env` if needed and configure `DATABASE_URL`, `LLM_PROVIDER`, `EMBEDDING_PROVIDER`, and SMTP settings.
-4.  Initialize Database Schema (optional; also runs automatically on startup):
+3.  Install dependencies:
     ```bash
-    npm run migrate
+    pip install -r requirements.txt
     ```
-5.  Seed Development Demo Data (optional):
+4.  Configure Environment Variables:
+    *   Copy `.env.example` to `.env` (if provided) or create a `.env` file based on your database configuration.
+    *   Ensure the database URL correctly points to your PostgreSQL instance with `pgvector` enabled.
+5.  Run Database Migrations:
     ```bash
-    npm run seed
+    alembic upgrade head
     ```
 
 ### Frontend Setup
@@ -70,55 +75,42 @@ This project implements a full-stack, secure RAG platform where organizational d
 
 ## Running the Application
 
+Once you have completed the setup steps above, you can run the application by starting both the backend and frontend servers in separate terminal windows.
+
 ### 1. Run the Backend Server
+Open a terminal, navigate to the `backend` directory, activate your virtual environment, and run:
 ```bash
-cd backend
-npm run dev
+uvicorn app.main:app --reload
 ```
 *The backend API will be available at `http://localhost:8000`.*
 
 ### 2. Run the Frontend Server
+Open a new terminal, navigate to the `frontend` directory, and run:
 ```bash
-cd frontend
 npm run dev
 ```
 *The frontend application will be available at `http://localhost:5173`.*
-
-## Running Tests
-
-```bash
-cd backend
-npm test
-```
 
 ## Project Structure
 
 ```text
 ├── backend/
-│   ├── src/
-│   │   ├── api/           # Fastify API routes (auth, chat, admin, employee)
-│   │   ├── auth/          # Authentication & session/cookie/CSRF services
-│   │   ├── authorization/ # RBAC/ABAC/multi-tenant ACL enforcement
-│   │   ├── audit/         # Audit logging service
-│   │   ├── chat/          # Conversational RAG orchestration
-│   │   ├── chunking/      # Text & tabular chunk splitters
-│   │   ├── embeddings/    # Hash, local ONNX, and OpenAI-compatible embeddings
-│   │   ├── ingestion/     # Malware scanning & PDF/DOCX/XLSX/CSV/TXT parsers
-│   │   ├── llm/           # Extractive, Ollama, and OpenAI-compatible LLM providers
-│   │   ├── reranking/     # Keyword and local cross-encoder rerankers
-│   │   ├── retrieval/     # Vector store (pgvector + JSON), BM25, RRF, context
-│   │   ├── security/      # Argon2id, JWT, rate limiting, login throttle
-│   │   ├── services/      # Gmail SMTP OTP email service
-│   │   ├── config.ts
-│   │   ├── database.ts
-│   │   ├── app.ts
-│   │   └── index.ts
-│   ├── tests/             # Unit, integration, security, and E2E Vitest suite
-│   ├── package.json
-│   └── tsconfig.json
+│   ├── alembic/       # Database migration scripts
+│   ├── app/           # Core FastAPI application
+│   │   ├── api/       # API endpoints (auth, chat, admin)
+│   │   ├── models/    # SQLAlchemy database models
+│   │   ├── ...
+│   ├── requirements.txt
+│   └── ...
 ├── frontend/
-│   ├── src/               # React frontend source code
+│   ├── src/           # React frontend source code
+│   │   ├── components/# Reusable UI components
+│   │   ├── pages/     # Page layouts (Admin, Employee, Auth)
+│   │   ├── ...
 │   ├── package.json
 │   └── ...
-└── package.json
 ```
+
+## Security
+
+For detailed information on the security architecture, authentication flow, and data protection measures, please review the security guidelines or the architecture documentation within the repository.

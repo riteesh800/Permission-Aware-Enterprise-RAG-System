@@ -6,8 +6,6 @@ data/
 uploads/
 node_modules/
 dist/
-.cache/
-*.tsbuildinfo
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -21,9 +19,6 @@ backend/scratch/
 
 # Project prompt
 permission_aware_rag_agent_prompt.md
-
-# Local interview notes
-interview-system-design-explanation.pdf
 
 # IDE and OS files
 .vscode/
