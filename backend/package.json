@@ -1,0 +1,45 @@
+{
+  "name": "permission-aware-rag-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --no-warnings src/index.ts",
+    "start": "node --no-warnings dist/index.js",
+    "start:ts": "tsx --no-warnings src/index.ts",
+    "build": "tsc --noEmit && tsc",
+    "typecheck": "tsc --noEmit",
+    "seed": "tsx --no-warnings src/scripts/seedDb.ts",
+    "migrate": "tsx --no-warnings src/scripts/migrate.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/multipart": "^10.1.10",
+    "@huggingface/transformers": "^4.3.2",
+    "@node-rs/argon2": "^2.2.2",
+    "csv-parse": "^5.6.0",
+    "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
+    "fast-xml-parser": "^4.5.3",
+    "fastify": "^5.12.10",
+    "jsonwebtoken": "^9.0.3",
+    "jszip": "^3.10.1",
+    "mupdf": "^1.28.6",
+    "nodemailer": "^7.0.0",
+    "pg": "^8.16.0",
+    "pgvector": "^0.3.1",
+    "pino": "^9.6.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^6.4.17",
+    "@types/pg": "^8.15.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}
