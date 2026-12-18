@@ -71,16 +71,20 @@ class OpenAICompatibleEmbeddingProvider(EmbeddingProvider):
         if not self.api_key:
             return HashEmbeddingProvider(self.dim).embed_texts(texts)
         headers = {"Authorization": f"Bearer {self.api_key}"}
-        response = httpx.post(
-            f"{self.base_url}/embeddings",
-            headers=headers,
-            json={"model": self.model, "input": texts},
-            timeout=60.0,
-        )
-        response.raise_for_status()
-        data = response.json()["data"]
-        ordered = sorted(data, key=lambda item: item["index"])
-        return [item["embedding"] for item in ordered]
+        vectors: list[list[float]] = []
+        for i in range(0, len(texts), 50):
+            batch = texts[i : i + 50]
+            response = httpx.post(
+                f"{self.base_url}/embeddings",
+                headers=headers,
+                json={"model": self.model, "input": batch},
+                timeout=60.0,
+            )
+            response.raise_for_status()
+            data = response.json()["data"]
+            ordered = sorted(data, key=lambda item: item["index"])
+            vectors.extend(item["embedding"] for item in ordered)
+        return vectors
 
 
 def build_embedding_provider(settings: Settings | None = None) -> EmbeddingProvider:

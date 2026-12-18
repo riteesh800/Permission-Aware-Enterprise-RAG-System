@@ -118,6 +118,21 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=exc.status_code, content={"error": message})
         return JSONResponse(status_code=500, content={"error": "Unable to process request"})
 
+    dist_dir = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if dist_dir.exists():
+        assets_dir = dist_dir / "assets"
+        if assets_dir.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}")
+        def serve_spa(full_path: str):
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            candidate = (dist_dir / full_path).resolve()
+            if full_path and candidate.is_file() and candidate.is_relative_to(dist_dir.resolve()):
+                return FileResponse(str(candidate))
+            return FileResponse(str(dist_dir / "index.html"))
+
     return app
 
 
