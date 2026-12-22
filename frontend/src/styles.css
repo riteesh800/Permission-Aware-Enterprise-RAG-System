@@ -131,6 +131,15 @@ input[type="checkbox"]:hover {
 .error { color: #a32020; }
 .eyebrow { letter-spacing: 0.12em; font-size: 0.75rem; color: #1254c5; }
 
+/* ─── App Shell ─── */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 /* ─── Topbar ─── */
 .topbar {
   display: flex;
@@ -140,6 +149,7 @@ input[type="checkbox"]:hover {
   padding: 0.9rem 1.2rem;
   background: #0e2a4a;
   color: white;
+  flex-shrink: 0;
 }
 .identity { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; }
 .brand {
@@ -163,8 +173,10 @@ input[type="checkbox"]:hover {
 /* ─── Layout ─── */
 .chat-layout, .admin-layout {
   display: grid;
-  grid-template-columns: 240px 1fr;
-  min-height: calc(100vh - 56px);
+  grid-template-columns: 240px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* ─── Sidebar ─── */
@@ -175,6 +187,9 @@ input[type="checkbox"]:hover {
   display: grid;
   align-content: start;
   gap: 0.6rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* ─── Sidebar nav links (admin) ─── */
@@ -211,7 +226,13 @@ input[type="checkbox"]:hover {
 }
 
 /* ─── Chat & admin main ─── */
-.chat-main, .admin-main { padding: 1.2rem; }
+.chat-main, .admin-main {
+  padding: 1.2rem;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 /* ─── Message bubbles ─── */
 .messages { list-style: none; padding: 0; display: grid; gap: 0.8rem; }
@@ -346,7 +367,18 @@ legend {
 
 /* ─── Responsive ─── */
 @media (max-width: 800px) {
-  .chat-layout, .admin-layout { grid-template-columns: 1fr; }
+  .app-shell {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .chat-layout, .admin-layout {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+  .sidebar, .chat-main, .admin-main {
+    overflow-y: visible;
+  }
 }
 
 /* ─── Portal & Mode Selectors ─── */
