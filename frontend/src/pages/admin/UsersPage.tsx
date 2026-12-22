@@ -60,12 +60,6 @@ export function UsersPage() {
   const [org, setOrg] = useState<Org | null>(null);
   const [selected, setSelected] = useState<UserDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selfDeleteUser, setSelfDeleteUser] = useState<User | null>(null);
-  const [selfDeleteMethod, setSelfDeleteMethod] = useState<"password" | "otp" | null>(null);
-  const [selfDeleteCredential, setSelfDeleteCredential] = useState("");
-  const [selfDeleteToken, setSelfDeleteToken] = useState<string | null>(null);
-  const [selfDeleteOtpSent, setSelfDeleteOtpSent] = useState(false);
-  const [selfDeleteError, setSelfDeleteError] = useState<string | null>(null);
   const [form, setForm] = useState({
     email: "",
     full_name: "",
@@ -228,59 +222,17 @@ export function UsersPage() {
     }
   }
 
-  async function deleteUser(user: User, payload?: { token?: string }) {
+  async function deleteUser(user: User) {
     try {
       await api(`/api/admin/users/${user.id}`, {
         method: "DELETE",
-        body: payload ? JSON.stringify(payload) : undefined,
       });
       if (selected?.id === user.id) setSelected(null);
-      setSelfDeleteUser(null);
       setDeleteUserId(null);
       setInfoMsg(`User ${user.full_name} deleted.`);
       await refresh();
-      if (payload?.token) {
-        window.location.reload();
-      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unable to process request";
-      if (msg === "Must confirm deletion with 'DELETE'" || msg === "Invalid password" || msg === "Missing deletion verification token") {
-        setSelfDeleteUser(user);
-        setSelfDeleteError("Verification required to delete admin account");
-      } else {
-        setError(msg);
-      }
-    }
-  }
-
-  async function sendDeleteOtp() {
-    setSelfDeleteError(null);
-    try {
-      await api("/api/auth/delete-account/send-otp", { method: "POST" });
-      setSelfDeleteOtpSent(true);
-      setInfoMsg("OTP sent to your email.");
-    } catch (err) {
-      setSelfDeleteError(err instanceof Error ? err.message : "Failed to send OTP");
-    }
-  }
-
-  async function verifyDeleteCredential(e: FormEvent) {
-    e.preventDefault();
-    setSelfDeleteError(null);
-    if (!selfDeleteUser) return;
-
-    try {
-      const body: Record<string, string> = {};
-      if (selfDeleteMethod === "password") body.password = selfDeleteCredential;
-      if (selfDeleteMethod === "otp") body.otp = selfDeleteCredential;
-
-      const res = await api<{ token: string }>(`/api/admin/users/${selfDeleteUser.id}/verify-delete`, {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
-      setSelfDeleteToken(res.token);
-    } catch (err) {
-      setSelfDeleteError(err instanceof Error ? err.message : "Verification failed");
+      setError(err instanceof Error ? err.message : "Unable to process request");
     }
   }
 
@@ -329,91 +281,6 @@ export function UsersPage() {
           <button type="button" className="linkish" onClick={() => setInfoMsg(null)} style={{ fontSize: "0.8rem" }}>
             Dismiss
           </button>
-        </div>
-      ) : null}
-
-      {selfDeleteUser ? (
-        <div className="modal-backdrop">
-          <div className="modal-card" style={{ borderColor: "#fecaca" }}>
-            <div className="modal-header" style={{ background: "#fef2f2" }}>
-              <h2 style={{ color: "#991b1b", margin: 0, fontSize: "1.1rem" }}>Delete Company Account</h2>
-              <button
-                type="button"
-                className="linkish"
-                onClick={() => {
-                  setSelfDeleteUser(null);
-                  setSelfDeleteMethod(null);
-                  setSelfDeleteCredential("");
-                  setSelfDeleteToken(null);
-                  setSelfDeleteError(null);
-                }}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="modal-body">
-              <p style={{ margin: 0, fontWeight: 700, color: "#991b1b" }}>WARNING: This action is permanent and cannot be undone.</p>
-              <p style={{ margin: 0, color: "#475569", fontSize: "0.92rem" }}>
-                You are about to permanently delete your admin account, all employees, documents, chat histories, logs, and configurations.
-              </p>
-              {selfDeleteError && <p className="error" style={{ margin: 0 }}>{selfDeleteError}</p>}
-
-              {!selfDeleteToken ? (
-                <form onSubmit={verifyDeleteCredential}>
-                  {!selfDeleteMethod ? (
-                    <div style={{ display: "flex", gap: "0.75rem" }}>
-                      <button type="button" style={{ flex: 1 }} onClick={() => setSelfDeleteMethod("password")}>Verify with Password</button>
-                      <button type="button" className="btn-secondary" style={{ flex: 1, justifyContent: "center" }} onClick={() => setSelfDeleteMethod("otp")}>Verify with Email OTP</button>
-                    </div>
-                  ) : (
-                    <>
-                      <label>
-                        <span className="field-label">{selfDeleteMethod === "password" ? "Enter your password" : "Enter Email OTP"}</span>
-                        <div className="input-with-action">
-                          <input
-                            type={selfDeleteMethod === "password" ? "password" : "text"}
-                            value={selfDeleteCredential}
-                            onChange={(e) => setSelfDeleteCredential(e.target.value)}
-                            required
-                          />
-                          {selfDeleteMethod === "otp" && !selfDeleteOtpSent && (
-                            <button type="button" className="btn-secondary" onClick={() => void sendDeleteOtp()}>Send OTP</button>
-                          )}
-                        </div>
-                      </label>
-                      <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem" }}>
-                        <button type="submit" style={{ flex: 1 }}>Verify Identity</button>
-                      </div>
-                    </>
-                  )}
-                </form>
-              ) : (
-                <div style={{ padding: "1rem", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "10px" }}>
-                  <p style={{ margin: "0 0 0.75rem 0", color: "#991b1b", fontWeight: 500 }}>
-                    Identity verified. Are you absolutely sure you want to permanently delete this company?
-                  </p>
-                  <button className="btn-danger" style={{ width: "100%" }} onClick={() => void deleteUser(selfDeleteUser, { token: selfDeleteToken })}>
-                    Delete Permanently
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="modal-footer">
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  setSelfDeleteUser(null);
-                  setSelfDeleteMethod(null);
-                  setSelfDeleteCredential("");
-                  setSelfDeleteToken(null);
-                  setSelfDeleteError(null);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
         </div>
       ) : null}
 
@@ -657,18 +524,20 @@ export function UsersPage() {
                         >
                           Reset password
                         </button>
-                        <button
-                          className="linkish danger"
-                          onClick={() => {
-                            setDeleteUserId(user.id);
-                            setResetPasswordUserId(null);
-                            setResetPasswordError(null);
-                            setInfoMsg(null);
-                            setError(null);
-                          }}
-                        >
-                          Delete
-                        </button>
+                        {user.app_role !== "ADMIN" && (
+                          <button
+                            className="linkish danger"
+                            onClick={() => {
+                              setDeleteUserId(user.id);
+                              setResetPasswordUserId(null);
+                              setResetPasswordError(null);
+                              setInfoMsg(null);
+                              setError(null);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </td>
                     </tr>
                     {resetPasswordUserId === user.id && (

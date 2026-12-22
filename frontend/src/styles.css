@@ -199,6 +199,7 @@ input[type="checkbox"]:hover {
   overscroll-behavior: contain;
 }
 .sidebar-footer {
+  position: relative;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -206,6 +207,93 @@ input[type="checkbox"]:hover {
   padding: 0.75rem 0.85rem;
   border-top: 1px solid #dce5ef;
   background: white;
+}
+.sidebar-account-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: none;
+  color: #102033;
+  padding: 0.2rem 0.35rem;
+  margin: -0.2rem -0.35rem;
+  border-radius: 8px;
+  text-align: left;
+  transition: background 0.18s ease;
+}
+.sidebar-account-btn:hover:not(:disabled),
+.sidebar-account-btn.open {
+  background: #edf2f9;
+  box-shadow: none;
+}
+.sidebar-account-btn:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+.sidebar-account-popover {
+  position: absolute;
+  bottom: calc(100% + 0.45rem);
+  left: 0.55rem;
+  right: 0.55rem;
+  background: #ffffff;
+  border: 1px solid #dce5ef;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+  padding: 0.45rem;
+  z-index: 50;
+}
+.sidebar-popover-header {
+  padding: 0.4rem 0.55rem 0.5rem 0.55rem;
+  border-bottom: 1px solid #e6edf5;
+  margin-bottom: 0.35rem;
+}
+.sidebar-popover-name {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-popover-email {
+  font-size: 0.76rem;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-popover-danger {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  text-align: left;
+  background: #fff5f5;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  padding: 0.55rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.3;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.sidebar-popover-danger svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+.sidebar-popover-danger:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+  color: #991b1b;
+  box-shadow: none;
+}
+.sidebar-popover-danger:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
 }
 .sidebar-avatar {
   width: 32px;
