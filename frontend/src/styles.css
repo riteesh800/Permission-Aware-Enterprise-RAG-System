@@ -194,10 +194,18 @@ input[type="checkbox"]:hover {
 
 /* ─── Sidebar nav links (admin) ─── */
 .sidebar a {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
   padding: 0.5rem 0.7rem;
   border-radius: 8px;
   transition: background 0.2s ease, color 0.2s ease, padding-left 0.2s ease;
+}
+.sidebar a svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  opacity: 0.85;
 }
 .sidebar a:hover {
   background: #edf2f9;
