@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.service import AuthenticationService
@@ -26,22 +28,39 @@ class UserService:
         must_change_password: bool,
         tenant_id: str | None = None,
     ) -> User:
+        full_name_n = full_name.strip()
+        if not full_name_n:
+            raise HTTPException(status_code=400, detail="Full name is required")
         if not password_meets_policy(password):
             raise HTTPException(status_code=400, detail="Password must be 6 characters or more and contain a mix of letters and numbers")
         if app_role not in {"ADMIN", "EMPLOYEE"}:
             raise HTTPException(status_code=400, detail="Invalid role")
         if app_role == "EMPLOYEE" and not department_id:
             raise HTTPException(status_code=400, detail="Employees must belong to a department")
-        email_n = email.lower()
-        if self.db.query(User).filter(User.email == email_n).one_or_none():
-            raise HTTPException(status_code=400, detail="Unable to create user")
-        ident = unique_identifier or generate_unique_identifier(get_settings().company_prefix)
-        if self.db.query(User).filter(User.unique_identifier == ident).one_or_none():
-            ident = generate_unique_identifier(get_settings().company_prefix)
+        email_n = email.strip().lower()
+        if not email_n:
+            raise HTTPException(status_code=400, detail="Email is required")
+        existing_user = self.db.query(User.id).filter(User.email == email_n).first()
+        if existing_user is None:
+            existing_user = (
+                self.db.query(User.id)
+                .filter(func.lower(func.trim(User.email)) == email_n)
+                .first()
+            )
+        if existing_user is not None:
+            raise HTTPException(status_code=400, detail="An employee with this email already exists")
+
+        prefix = get_settings().company_prefix
+        ident = unique_identifier or generate_unique_identifier(prefix)
+        for _ in range(5):
+            if self.db.query(User.id).filter(User.unique_identifier == ident).first() is None:
+                break
+            ident = generate_unique_identifier(prefix)
+
         user = User(
             unique_identifier=ident,
             email=email_n,
-            full_name=full_name,
+            full_name=full_name_n,
             password_hash=hash_password(password),
             app_role=app_role,
             tenant_id=tenant_id,
@@ -51,8 +70,13 @@ class UserService:
         )
 
         self.db.add(user)
-        self.db.flush()
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            if self.db.query(User.id).filter(User.email == email_n).first() is not None:
+                raise HTTPException(status_code=400, detail="An employee with this email already exists") from exc
+            raise HTTPException(status_code=400, detail="Unable to create user") from exc
         self.db.refresh(user)
         return user
 
@@ -60,7 +84,7 @@ class UserService:
         if "full_name" in data and data["full_name"] is not None:
             user.full_name = data["full_name"]
         if "email" in data and data["email"] is not None:
-            user.email = data["email"].lower()
+            user.email = data["email"].strip().lower()
         if "department_id" in data:
             if user.app_role == "EMPLOYEE" and not data["department_id"]:
                 raise HTTPException(status_code=400, detail="Employees must belong to a department")

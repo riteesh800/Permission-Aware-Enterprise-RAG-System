@@ -57,6 +57,7 @@ export function UsersPage() {
   const [resetPasswordError, setResetPasswordError] = useState<string | null>(null);
   const [deleteUserId, setDeleteUserId] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   async function refresh() {
     const [list, orgData] = await Promise.all([
@@ -90,18 +91,39 @@ export function UsersPage() {
 
   async function createUser(event: FormEvent) {
     event.preventDefault();
+    if (creating) return;
     setError(null);
+    setInfoMsg(null);
+
+    const normalizedEmail = form.email.trim().toLowerCase();
+    const normalizedName = form.full_name.trim();
+    if (!normalizedName || !normalizedEmail) {
+      setError("Full name and email are required");
+      return;
+    }
+    if (users.some((u) => u.email.trim().toLowerCase() === normalizedEmail)) {
+      setError("An employee with this email already exists");
+      return;
+    }
+
+    setCreating(true);
     try {
-      await api("/api/admin/users", {
+      const created = await api<User>("/api/admin/users", {
         method: "POST",
         body: JSON.stringify({
           ...form,
+          full_name: normalizedName,
+          email: normalizedEmail,
           department_id: form.department_id || null,
         }),
       });
-      await refresh();
+      setUsers((prev) => [created, ...prev.filter((u) => u.id !== created.id)]);
+      setForm((prev) => ({ ...prev, email: "", full_name: "" }));
+      setInfoMsg(`Employee ${created.full_name} created.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to process request");
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -344,7 +366,9 @@ export function UsersPage() {
             <button type="button" className="danger" onClick={() => { setForm({ ...form, department_id: "" }); setCreateDeptName(""); }}>Cancel</button>
           </div>
         )}
-        <button type="submit">Create</button>
+        <button type="submit" disabled={creating}>
+          {creating ? "Creating..." : "Create"}
+        </button>
       </form>
       <table>
         <thead>

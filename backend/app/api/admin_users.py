@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.audit.service import AuditService
 from app.auth.service import AuthenticationService
@@ -11,7 +11,7 @@ from app.deps import get_admin_user, get_admin_user_readonly
 from app.models.audit import AuditLog
 from app.models.document import Document
 from app.models.enums import IngestionStatus, AppRole
-from app.models.org import Department, Group, Role
+from app.models.org import Department, Group, Role, UserGroup, UserRole
 from app.models.user import User
 from app.schemas import CreateUserRequest, DeleteUserRequest, PatchUserRequest, ResetPasswordRequest, UserPublic, CreateDepartmentRequest, VerifyDeleteRequest
 from app.users.service import UserService
@@ -137,16 +137,43 @@ def create_user(
     return _public(user, db)
 
 
+def _public_from_loaded(user: User) -> dict:
+    roles = [r for r in user.user_roles if r.role]
+    groups = [g for g in user.user_groups if g.group]
+    role_names = [r.role.name for r in roles]
+    if user.department:
+        role_names.append(user.department.name)
+    return UserPublic(
+        id=user.id,
+        unique_identifier=user.unique_identifier,
+        email=user.email,
+        full_name=user.full_name,
+        app_role=user.app_role,
+        department_id=user.department_id,
+        is_active=user.is_active,
+        must_change_password=user.must_change_password,
+        role_names=role_names,
+        group_names=[g.group.name for g in groups],
+        role_ids=[r.role_id for r in user.user_roles],
+        group_ids=[g.group_id for g in user.user_groups],
+    ).model_dump()
+
+
 @router.get("/users")
 def list_users(admin=Depends(get_admin_user_readonly), db: Session = Depends(get_db)):
     admin_tenant = admin.tenant_id or admin.id
-    return [
-        _public(u, db)
-        for u in db.query(User)
+    users = (
+        db.query(User)
+        .options(
+            joinedload(User.department),
+            selectinload(User.user_roles).joinedload(UserRole.role),
+            selectinload(User.user_groups).joinedload(UserGroup.group),
+        )
         .filter(User.tenant_id == admin_tenant)
         .order_by(User.created_at.desc())
         .all()
-    ]
+    )
+    return [_public_from_loaded(u) for u in users]
 
 
 @router.get("/users/{user_id}")

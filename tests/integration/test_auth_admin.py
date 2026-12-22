@@ -103,3 +103,70 @@ def test_admin_registration_with_otp_flow(client, app):
     assert me.json()["email"] == email
     assert me.json()["app_role"] == "ADMIN"
 
+
+def test_create_user_rejects_duplicate_email(client):
+    from app.database import SessionLocal
+    from app.models.user import User
+
+    headers = login(client, "ACME-000001")
+    org = client.get("/api/admin/org", headers=headers).json()
+    dept_id = org["departments"][0]["id"]
+
+    first = client.post(
+        "/api/admin/users",
+        headers=headers,
+        json={
+            "email": "Duplicate.Check@example.com",
+            "full_name": "First Employee",
+            "password": "TempPassw0rd!x",
+            "app_role": "EMPLOYEE",
+            "department_id": dept_id,
+        },
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["email"] == "duplicate.check@example.com"
+    assert len(first.json()["role_names"]) >= 1
+
+    # Attempt duplicate with different casing and surrounding whitespace
+    dup = client.post(
+        "/api/admin/users",
+        headers=headers,
+        json={
+            "email": "  DUPLICATE.CHECK@EXAMPLE.COM ",
+            "full_name": "Second Employee",
+            "password": "TempPassw0rd!x",
+            "app_role": "EMPLOYEE",
+            "department_id": dept_id,
+        },
+    )
+    assert dup.status_code == 400
+    assert "already exists" in dup.text.lower()
+
+    # Attempt duplicate against existing seed user
+    seed_dup = client.post(
+        "/api/admin/users",
+        headers=headers,
+        json={
+            "email": "alice@acme.local",
+            "full_name": "Alice Clone",
+            "password": "TempPassw0rd!x",
+            "app_role": "EMPLOYEE",
+            "department_id": dept_id,
+        },
+    )
+    assert seed_dup.status_code == 400
+    assert "already exists" in seed_dup.text.lower()
+
+    db = SessionLocal()
+    try:
+        count = db.query(User).filter(User.email == "duplicate.check@example.com").count()
+        assert count == 1
+    finally:
+        db.close()
+
+    users_list = client.get("/api/admin/users", headers=headers)
+    assert users_list.status_code == 200
+    listed_emails = [u["email"] for u in users_list.json()]
+    assert listed_emails.count("duplicate.check@example.com") == 1
+
+

@@ -13,7 +13,7 @@ from jose import JWTError, jwt
 from app.config import Settings
 
 logger = logging.getLogger(__name__)
-_hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
+_hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 
 
 def hash_password(password: str) -> str:
