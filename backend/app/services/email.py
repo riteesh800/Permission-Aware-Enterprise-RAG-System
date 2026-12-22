@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import logging
-import smtplib
-from email.message import EmailMessage
+
+import httpx
 
 from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+OTP_REQUEST_TIMEOUT_SECONDS = 15.0
 
 
 class EmailService:
@@ -15,69 +17,78 @@ class EmailService:
 
     def send_otp_email(self, to_email: str, otp_code: str) -> bool:
         """
-        Sends a 6-digit OTP to the recipient email address.
-        If SMTP credentials are not configured, logs the OTP prominently to the terminal.
+        Sends a 6-digit OTP to the recipient email address via Google Apps Script.
+        In non-production environments when Apps Script credentials are not configured,
+        logs the OTP prominently to the terminal for local development.
         """
         settings = self.settings
+        web_app_url = (settings.otp_web_app_url or "").strip()
+        shared_secret = (settings.otp_shared_secret or "").strip()
 
-        if not settings.smtp_user or not settings.smtp_password:
+        if not web_app_url and not shared_secret:
+            if settings.environment == "production":
+                logger.error("OTP email configuration missing in production environment")
+                raise RuntimeError("OTP email service is not configured")
             print(
                 f"\n{'='*60}\n"
-                f" [DEV MODE] SMTP NOT CONFIGURED IN .env\n"
+                f" [DEV MODE] OTP WEB APP NOT CONFIGURED IN .env\n"
                 f" Recipient: {to_email}\n"
                 f" Verification OTP Code: {otp_code}\n"
-                f" To receive real emails via Gmail, configure SMTP_USER & SMTP_PASSWORD in backend/.env\n"
+                f" To receive real emails via Google Apps Script, configure OTP_WEB_APP_URL & OTP_SHARED_SECRET in backend/.env\n"
                 f"{'='*60}\n"
             )
             logger.warning("[DEV MODE] Verification OTP for %s: %s", to_email, otp_code)
             return True
 
-        msg = EmailMessage()
-        from_email = settings.smtp_from_email or settings.smtp_user
-        from_header = f"{settings.smtp_from_name} <{from_email}>"
-        msg["From"] = from_header
-        msg["To"] = to_email
-        msg["Subject"] = f"Your Admin Verification Code: {otp_code}"
+        if not web_app_url or not shared_secret:
+            logger.error("Incomplete OTP email configuration: both OTP_WEB_APP_URL and OTP_SHARED_SECRET are required")
+            raise RuntimeError("OTP email service is misconfigured")
 
-        plain_text = (
-            f"Hello,\n\n"
-            f"Your verification code to complete Admin registration is: {otp_code}\n\n"
-            f"This code will expire in 10 minutes.\n"
-            f"If you did not request this, please ignore this email.\n"
-        )
-        msg.set_content(plain_text)
-
-        html_content = f"""<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"></head>
-<body style="margin: 0; padding: 20px; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
-  <div style="max-width: 480px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 32px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
-    <div style="margin-bottom: 24px;">
-      <span style="font-size: 13px; font-weight: 700; color: #3b82f6; text-transform: uppercase; letter-spacing: 0.1em;">RAG ASSISTANT</span>
-
-      <h1 style="font-size: 22px; font-weight: 700; color: #0f172a; margin: 8px 0 0 0;">Admin Account Verification</h1>
-    </div>
-    <p style="color: #475569; font-size: 15px; line-height: 1.5; margin: 0 0 24px 0;">
-      Use the verification code below to complete your administrator account registration. This code is valid for <strong>10 minutes</strong>.
-    </p>
-    <div style="background-color: #f1f5f9; border-radius: 8px; padding: 18px; text-align: center; margin-bottom: 24px;">
-      <span style="font-family: monospace; font-size: 34px; font-weight: 700; letter-spacing: 8px; color: #1e293b;">{otp_code}</span>
-    </div>
-    <p style="color: #94a3b8; font-size: 13px; line-height: 1.4; margin: 0;">
-      If you did not attempt to register an admin account with ACME, you can safely ignore this email.
-    </p>
-  </div>
-</body>
-</html>"""
-        msg.add_alternative(html_content, subtype="html")
+        recipient = to_email.strip()
+        payload = {
+            "secret": shared_secret,
+            "email": recipient,
+            "otp": otp_code,
+        }
 
         try:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=15) as server:
-                server.starttls()
-                server.login(settings.smtp_user, settings.smtp_password)
-                server.send_message(msg)
-            logger.info("Verification OTP email sent successfully to %s", to_email)
-            return True
-        except Exception as exc:
-            logger.error("Failed to send OTP email to %s: %s", to_email, exc)
-            raise RuntimeError(f"Failed to send email: {exc}") from exc
+            response = httpx.post(
+                web_app_url,
+                json=payload,
+                follow_redirects=True,
+                timeout=OTP_REQUEST_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+        except httpx.TimeoutException as exc:
+            logger.error("OTP email request timed out for %s", recipient)
+            raise RuntimeError("OTP email request timed out") from exc
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            logger.error("OTP email service returned HTTP %s for %s", status_code, recipient)
+            raise RuntimeError(f"OTP email service returned HTTP {status_code}") from exc
+        except (httpx.RequestError, httpx.InvalidURL) as exc:
+            logger.error("OTP email request failed (%s) for %s", type(exc).__name__, recipient)
+            raise RuntimeError(f"OTP email request failed: {type(exc).__name__}") from exc
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            logger.error("OTP email service returned invalid JSON for %s", recipient)
+            raise RuntimeError("OTP email service returned an invalid JSON response") from exc
+
+        if not isinstance(data, dict):
+            logger.error("OTP email service returned unexpected response type for %s", recipient)
+            raise RuntimeError("OTP email service returned an unexpected response format")
+
+        if data.get("success") is not True:
+            raw_error = data.get("error")
+            error_reason = "Email delivery failed"
+            if isinstance(raw_error, str) and raw_error.strip():
+                candidate = raw_error.strip()[:120]
+                if shared_secret not in candidate and (not otp_code or otp_code not in candidate):
+                    error_reason = candidate
+            logger.error("OTP email delivery failed for %s: %s", recipient, error_reason)
+            raise RuntimeError(f"Failed to send email: {error_reason}")
+
+        logger.info("Verification OTP email sent successfully to %s", recipient)
+        return True

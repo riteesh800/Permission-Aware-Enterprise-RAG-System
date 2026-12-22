@@ -78,7 +78,7 @@ def send_admin_otp(payload: SendOtpRequest, db: Session = Depends(get_db)):
     try:
         email_service.send_otp_email(email, otp_code)
     except Exception as exc:
-        logger.error("email_send_failed", email=email, error=str(exc))
+        logger.error("email_send_failed email=%s error=%s", email, exc)
         raise HTTPException(status_code=500, detail="Failed to send verification email. Please try again later.") from exc
 
     return {"ok": True, "message": "Verification code sent to your email"}
@@ -123,7 +123,7 @@ def delete_account_send_otp(user=Depends(get_current_user), db: Session = Depend
     try:
         email_service.send_otp_email(email, otp_code)
     except Exception as exc:
-        logger.error("email_send_failed", email=user.email, error=str(exc))
+        logger.error("email_send_failed email=%s error=%s", user.email, exc)
         raise HTTPException(status_code=500, detail="Failed to send verification email. Please try again later.") from exc
 
     return {"ok": True, "message": "Deletion verification code sent to your email"}
@@ -300,7 +300,7 @@ def forgot_password_send_otp(payload: SendOtpRequest, db: Session = Depends(get_
     try:
         email_service.send_otp_email(email, otp_code)
     except Exception as exc:
-        logger.error("email_send_failed", email=payload.email, error=str(exc))
+        logger.error("email_send_failed email=%s error=%s", payload.email, exc)
         raise HTTPException(status_code=500, detail="Failed to send verification email. Please try again later.") from exc
 
     return {"ok": True, "message": "Verification code sent to your email"}

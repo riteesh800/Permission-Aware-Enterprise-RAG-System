@@ -64,6 +64,9 @@ class Settings(BaseSettings):
 
     seed_on_startup: bool = False
 
+    otp_web_app_url: str | None = None
+    otp_shared_secret: str | None = None
+
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
     smtp_user: str | None = None
