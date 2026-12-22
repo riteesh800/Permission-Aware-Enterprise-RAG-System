@@ -8,6 +8,7 @@ import { AdminLayout } from "./pages/admin/AdminLayout";
 import { AuditPage } from "./pages/admin/AuditPage";
 import { DashboardPage } from "./pages/admin/DashboardPage";
 import { DocumentsPage } from "./pages/admin/DocumentsPage";
+import { QueriesPage } from "./pages/admin/QueriesPage";
 import { UsersPage } from "./pages/admin/UsersPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ChatPage } from "./pages/ChatPage";
@@ -73,6 +74,7 @@ export default function App() {
           <Route path="users" element={<UsersPage />} />
           <Route path="documents" element={<DocumentsPage />} />
           <Route path="audit" element={<AuditPage />} />
+          <Route path="queries" element={<QueriesPage />} />
         </Route>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to="/login" replace />} />

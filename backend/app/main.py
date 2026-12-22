@@ -17,6 +17,7 @@ from app import database as dbmod
 from app import models  # noqa: F401
 from app.api.admin_audit import router as admin_audit_router
 from app.api.admin_documents import router as admin_documents_router
+from app.api.admin_queries import router as admin_queries_router
 from app.api.admin_users import router as admin_users_router
 from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
@@ -88,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_users_router)
     app.include_router(admin_documents_router)
     app.include_router(admin_audit_router)
+    app.include_router(admin_queries_router)
     app.include_router(chat_router)
     app.include_router(employee_router)
 
