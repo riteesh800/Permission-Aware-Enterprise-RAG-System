@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState, Fragment } from "react";
+import { FormEvent, Fragment, useEffect, useMemo, useState } from "react";
 import { api, type User } from "../../api";
 import { AdminBadge, EmployeeBadge } from "../../components/AdminBadge";
 
@@ -25,6 +25,34 @@ function getEmployeeRoleLabel(user: User): string {
     }
   }
   return unique.length > 0 ? unique.join(", ") : "EMPLOYEE";
+}
+
+function getInitials(name: string): string {
+  const trimmed = name.trim();
+  return (trimmed.slice(0, 2) || "??").toUpperCase();
+}
+
+function generateTempPassword(): string {
+  const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "!@#$";
+  const pick = (pool: string) => {
+    const arr = new Uint32Array(1);
+    window.crypto.getRandomValues(arr);
+    return pool[arr[0] % pool.length];
+  };
+  return (
+    pick(letters.slice(0, 24)) +
+    pick(letters.slice(24)) +
+    pick(letters.slice(24)) +
+    pick(letters.slice(24)) +
+    pick(digits) +
+    pick(digits) +
+    pick(symbols) +
+    pick(letters.slice(24)) +
+    pick(digits) +
+    pick(letters.slice(24))
+  );
 }
 
 export function UsersPage() {
@@ -58,6 +86,9 @@ export function UsersPage() {
   const [deleteUserId, setDeleteUserId] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [showCreatePanel, setShowCreatePanel] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
 
   async function refresh() {
     const [list, orgData] = await Promise.all([
@@ -67,7 +98,7 @@ export function UsersPage() {
     setUsers(list);
     setOrg(orgData);
     if (!form.department_id && orgData.departments.length > 0) {
-      setForm(prev => ({ ...prev, department_id: orgData.departments[0].id }));
+      setForm((prev) => ({ ...prev, department_id: orgData.departments[0].id }));
     }
   }
 
@@ -75,9 +106,27 @@ export function UsersPage() {
     void refresh().catch((err: Error) => setError(err.message));
   }, []);
 
+  const activeCount = useMemo(() => users.filter((u) => u.is_active).length, [users]);
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return users.filter((u) => {
+      if (statusFilter === "active" && !u.is_active) return false;
+      if (statusFilter === "inactive" && u.is_active) return false;
+      if (!q) return true;
+      const roleLabel = u.app_role === "ADMIN" ? "admin" : getEmployeeRoleLabel(u).toLowerCase();
+      return (
+        u.full_name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.unique_identifier.toLowerCase().includes(q) ||
+        roleLabel.includes(q)
+      );
+    });
+  }, [users, searchQuery, statusFilter]);
+
   async function createDepartment(name: string): Promise<string | null> {
     try {
-      const res = await api<{id: string, name: string}>("/api/admin/org/departments", {
+      const res = await api<{ id: string; name: string }>("/api/admin/org/departments", {
         method: "POST",
         body: JSON.stringify({ name }),
       });
@@ -119,7 +168,7 @@ export function UsersPage() {
       });
       setUsers((prev) => [created, ...prev.filter((u) => u.id !== created.id)]);
       setForm((prev) => ({ ...prev, email: "", full_name: "" }));
-      setInfoMsg(`Employee ${created.full_name} created.`);
+      setInfoMsg(`Employee ${created.full_name} created (${created.unique_identifier}).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to process request");
     } finally {
@@ -134,6 +183,7 @@ export function UsersPage() {
       full_name: detail.full_name,
       department_id: detail.department_id || "",
     });
+    setEditDeptName("");
   }
 
   async function saveUser(event: FormEvent) {
@@ -147,7 +197,8 @@ export function UsersPage() {
       }),
     });
     await refresh();
-    await openUser(selected.id);
+    setInfoMsg(`Updated permissions for ${edit.full_name.trim()}.`);
+    setSelected(null);
   }
 
   async function toggleActive(user: User) {
@@ -179,9 +230,9 @@ export function UsersPage() {
 
   async function deleteUser(user: User, payload?: { token?: string }) {
     try {
-      await api(`/api/admin/users/${user.id}`, { 
+      await api(`/api/admin/users/${user.id}`, {
         method: "DELETE",
-        body: payload ? JSON.stringify(payload) : undefined
+        body: payload ? JSON.stringify(payload) : undefined,
       });
       if (selected?.id === user.id) setSelected(null);
       setSelfDeleteUser(null);
@@ -189,7 +240,6 @@ export function UsersPage() {
       setInfoMsg(`User ${user.full_name} deleted.`);
       await refresh();
       if (payload?.token) {
-        // If we deleted ourselves, reload to redirect to login
         window.location.reload();
       }
     } catch (err) {
@@ -218,12 +268,12 @@ export function UsersPage() {
     e.preventDefault();
     setSelfDeleteError(null);
     if (!selfDeleteUser) return;
-    
+
     try {
-      const body: any = {};
+      const body: Record<string, string> = {};
       if (selfDeleteMethod === "password") body.password = selfDeleteCredential;
       if (selfDeleteMethod === "otp") body.otp = selfDeleteCredential;
-      
+
       const res = await api<{ token: string }>(`/api/admin/users/${selfDeleteUser.id}/verify-delete`, {
         method: "POST",
         body: JSON.stringify(body),
@@ -235,281 +285,542 @@ export function UsersPage() {
   }
 
   return (
-    <div>
-      <h1>Users</h1>
-      {error ? <p className="error">{error}</p> : null}
-      {infoMsg ? <p className="info-badge">{infoMsg}</p> : null}
-      
+    <div className="users-page">
+      <div className="page-header">
+        <div>
+          <h1>Users &amp; Access</h1>
+          <p className="page-subtitle">Onboard team members, assign departments, and manage organization access.</p>
+        </div>
+        <div className="page-header-actions">
+          <span className="stat-pill">
+            <span className="stat-pill-dot" />
+            {activeCount} Active / {users.length} Total
+          </span>
+          <button
+            type="button"
+            className={showCreatePanel ? "btn-secondary" : "btn-primary-sm"}
+            onClick={() => setShowCreatePanel((v) => !v)}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {showCreatePanel ? (
+                <polyline points="18 15 12 9 6 15" />
+              ) : (
+                <>
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <line x1="19" y1="8" x2="19" y2="14" />
+                  <line x1="22" y1="11" x2="16" y2="11" />
+                </>
+              )}
+            </svg>
+            {showCreatePanel ? "Hide onboarding form" : "Add employee"}
+          </button>
+        </div>
+      </div>
+
+      {error ? (
+        <div role="alert" style={{ background: "#fef2f2", border: "1px solid #fecaca", color: "#991b1b", padding: "0.75rem 1rem", borderRadius: "10px", fontSize: "0.9rem", fontWeight: 500 }}>
+          {error}
+        </div>
+      ) : null}
+      {infoMsg ? (
+        <div className="info-badge" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span>{infoMsg}</span>
+          <button type="button" className="linkish" onClick={() => setInfoMsg(null)} style={{ fontSize: "0.8rem" }}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+
       {selfDeleteUser ? (
-        <div style={{
-          position: "fixed",
-          top: 0,
-          left: 0,
-          width: "100vw",
-          height: "100vh",
-          backgroundColor: "rgba(0, 0, 0, 0.5)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 1000
-        }}>
-          <div className="card compact" style={{ border: "2px solid var(--danger)", width: "100%", maxWidth: "500px" }}>
-            <h2 style={{ color: "var(--danger)", marginTop: 0 }}>Delete Company Account</h2>
-            <p style={{ fontWeight: 'bold' }}>WARNING: This action is permanent and cannot be undone.</p>
-            <p>You are about to permanently delete your admin account, all employees, all documents, chat histories, logs, and all configurations. Everything will be wiped completely.</p>
-            {selfDeleteError && <p className="error" style={{ marginBottom: "1rem" }}>{selfDeleteError}</p>}
-            
-            {!selfDeleteToken ? (
-              <form onSubmit={verifyDeleteCredential}>
-                {!selfDeleteMethod ? (
-                  <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem' }}>
-                    <button type="button" onClick={() => setSelfDeleteMethod("password")}>Verify with Password</button>
-                    <button type="button" onClick={() => setSelfDeleteMethod("otp")}>Verify with Email OTP</button>
-                  </div>
-                ) : (
-                  <>
-                    <label>
-                      {selfDeleteMethod === "password" ? "Enter your password" : "Enter Email OTP"}
-                      <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        <input 
-                          type={selfDeleteMethod === "password" ? "password" : "text"} 
-                          value={selfDeleteCredential} 
-                          onChange={e => setSelfDeleteCredential(e.target.value)} 
-                          required 
-                          style={{ flex: 1, margin: 0 }}
-                        />
-                        {selfDeleteMethod === "otp" && !selfDeleteOtpSent && (
-                          <button type="button" onClick={() => void sendDeleteOtp()}>Send OTP</button>
-                        )}
-                      </div>
-                    </label>
-                    <div style={{ display: "flex", gap: "1rem", marginTop: "1.5rem" }}>
-                      <button type="submit" style={{ flex: 1 }}>Verify Identity</button>
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ borderColor: "#fecaca" }}>
+            <div className="modal-header" style={{ background: "#fef2f2" }}>
+              <h2 style={{ color: "#991b1b", margin: 0, fontSize: "1.1rem" }}>Delete Company Account</h2>
+              <button
+                type="button"
+                className="linkish"
+                onClick={() => {
+                  setSelfDeleteUser(null);
+                  setSelfDeleteMethod(null);
+                  setSelfDeleteCredential("");
+                  setSelfDeleteToken(null);
+                  setSelfDeleteError(null);
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ margin: 0, fontWeight: 700, color: "#991b1b" }}>WARNING: This action is permanent and cannot be undone.</p>
+              <p style={{ margin: 0, color: "#475569", fontSize: "0.92rem" }}>
+                You are about to permanently delete your admin account, all employees, documents, chat histories, logs, and configurations.
+              </p>
+              {selfDeleteError && <p className="error" style={{ margin: 0 }}>{selfDeleteError}</p>}
+
+              {!selfDeleteToken ? (
+                <form onSubmit={verifyDeleteCredential}>
+                  {!selfDeleteMethod ? (
+                    <div style={{ display: "flex", gap: "0.75rem" }}>
+                      <button type="button" style={{ flex: 1 }} onClick={() => setSelfDeleteMethod("password")}>Verify with Password</button>
+                      <button type="button" className="btn-secondary" style={{ flex: 1, justifyContent: "center" }} onClick={() => setSelfDeleteMethod("otp")}>Verify with Email OTP</button>
                     </div>
-                  </>
-                )}
-              </form>
-            ) : (
-              <div style={{ marginTop: "1.5rem", padding: "1rem", background: "rgba(255,0,0,0.1)", borderRadius: "8px" }}>
-                <p>Identity verified. Are you absolutely sure you want to permanently delete this company?</p>
-                <div style={{ display: "flex", gap: "1rem", marginTop: "1rem" }}>
-                  <button className="danger" style={{ flex: 1 }} onClick={() => void deleteUser(selfDeleteUser, { token: selfDeleteToken })}>
+                  ) : (
+                    <>
+                      <label>
+                        <span className="field-label">{selfDeleteMethod === "password" ? "Enter your password" : "Enter Email OTP"}</span>
+                        <div className="input-with-action">
+                          <input
+                            type={selfDeleteMethod === "password" ? "password" : "text"}
+                            value={selfDeleteCredential}
+                            onChange={(e) => setSelfDeleteCredential(e.target.value)}
+                            required
+                          />
+                          {selfDeleteMethod === "otp" && !selfDeleteOtpSent && (
+                            <button type="button" className="btn-secondary" onClick={() => void sendDeleteOtp()}>Send OTP</button>
+                          )}
+                        </div>
+                      </label>
+                      <div style={{ display: "flex", gap: "0.75rem", marginTop: "1rem" }}>
+                        <button type="submit" style={{ flex: 1 }}>Verify Identity</button>
+                      </div>
+                    </>
+                  )}
+                </form>
+              ) : (
+                <div style={{ padding: "1rem", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "10px" }}>
+                  <p style={{ margin: "0 0 0.75rem 0", color: "#991b1b", fontWeight: 500 }}>
+                    Identity verified. Are you absolutely sure you want to permanently delete this company?
+                  </p>
+                  <button className="btn-danger" style={{ width: "100%" }} onClick={() => void deleteUser(selfDeleteUser, { token: selfDeleteToken })}>
                     Delete Permanently
                   </button>
                 </div>
-              </div>
-            )}
-            
-            <div style={{ display: "flex", justifyContent: "center", marginTop: "1rem" }}>
-              <button className="linkish" onClick={() => {
-                setSelfDeleteUser(null);
-                setSelfDeleteMethod(null);
-                setSelfDeleteCredential("");
-                setSelfDeleteToken(null);
-                setSelfDeleteError(null);
-              }}>Cancel</button>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  setSelfDeleteUser(null);
+                  setSelfDeleteMethod(null);
+                  setSelfDeleteCredential("");
+                  setSelfDeleteToken(null);
+                  setSelfDeleteError(null);
+                }}
+              >
+                Cancel
+              </button>
             </div>
           </div>
         </div>
       ) : null}
 
-      <form className="card compact" onSubmit={createUser}>
-        <h2>Create user</h2>
-        <label>
-          Full name
-          <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} minLength={1} maxLength={200} required />
-        </label>
-        <label>
-          Email
-          <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} minLength={3} maxLength={320} required />
-        </label>
-        <label>
-          Temporary password
-          <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} minLength={6} maxLength={256} pattern="(?=.*[A-Za-z])(?=.*\d).+" title="Password must be at least 6 characters and contain at least one letter and one number" required />
-        </label>
-        <label>
-          Department
-          <select 
-            value={form.department_id} 
-            onChange={(e) => setForm({ ...form, department_id: e.target.value })}
-            required
-          >
-            <option value="" disabled>Select a department...</option>
-            {org?.departments.map((d) => (
-              <option key={d.id} value={d.id}>{d.name}</option>
-            ))}
-            <option value="__new__">+ Create new department...</option>
-          </select>
-        </label>
-        {form.department_id === "__new__" && (
-          <div style={{ display: "flex", gap: "0.5rem", marginTop: "-0.5rem", marginBottom: "1rem" }}>
-            <input 
-              placeholder="New department name"
-              value={createDeptName}
-              onChange={(e) => setCreateDeptName(e.target.value)}
-              style={{ flex: 1, margin: 0 }}
-            />
-            <button 
-              type="button" 
-              onClick={async () => {
-                if (createDeptName.trim()) {
-                  const newId = await createDepartment(createDeptName.trim());
-                  if (newId) {
-                    setForm({ ...form, department_id: newId });
-                    setCreateDeptName("");
-                  }
-                }
-              }}
-            >
-              Add
-            </button>
-            <button type="button" className="danger" onClick={() => { setForm({ ...form, department_id: "" }); setCreateDeptName(""); }}>Cancel</button>
-          </div>
-        )}
-        <button type="submit" disabled={creating}>
-          {creating ? "Creating..." : "Create"}
-        </button>
-      </form>
-      <table>
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Name</th>
-            <th>Role</th>
-            <th>Email</th>
-            <th>Active</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((user) => (
-            <Fragment key={user.id}>
-              <tr>
-                <td><code>{user.unique_identifier}</code></td>
-                <td><strong>{user.full_name}</strong></td>
-                <td>
-                  {user.app_role === "ADMIN" ? (
-                    <AdminBadge size="sm" />
-                  ) : (
-                    <EmployeeBadge label={getEmployeeRoleLabel(user)} />
-                  )}
-                </td>
-                <td>{user.email}</td>
-                <td>{user.is_active ? "Yes" : "No"}</td>
-                <td>
-                  <button className="linkish" onClick={() => void openUser(user.id)}>Edit</button>
-                  <button className="linkish" onClick={() => void toggleActive(user)}>
-                    {user.is_active ? "Disable" : "Enable"}
-                  </button>
-                  <button className="linkish" onClick={() => {
-                    setResetPasswordUserId(user.id);
-                    setResetPasswordInput("");
-                    setResetPasswordError(null);
-                    setDeleteUserId(null);
-                    setInfoMsg(null);
-                    setError(null);
-                  }}>Reset password</button>
-                  <button className="linkish danger" onClick={() => {
-                    setDeleteUserId(user.id);
-                    setResetPasswordUserId(null);
-                    setResetPasswordError(null);
-                    setInfoMsg(null);
-                    setError(null);
-                  }}>Delete</button>
-                </td>
-              </tr>
-              {resetPasswordUserId === user.id && (
-                <tr>
-                  <td colSpan={6} style={{ padding: 0 }}>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", padding: "0.5rem 1rem", background: "var(--bg-card)", borderTop: "1px solid var(--border)" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                        <span>New password for <strong>{user.full_name}</strong>:</span>
-                        <input 
-                          type="text" 
-                          value={resetPasswordInput} 
-                          onChange={e => setResetPasswordInput(e.target.value)} 
-                          placeholder="Min 6 chars, 1 letter, 1 number" 
-                          style={{ margin: 0 }}
-                        />
-                        <button onClick={() => void submitResetPassword(user)}>Confirm Reset</button>
-                        <button className="danger" onClick={() => setResetPasswordUserId(null)}>Cancel</button>
-                      </div>
-                      {resetPasswordError && <p className="error" style={{ margin: 0 }}>{resetPasswordError} <small>(Refresh page if you get error)</small></p>}
-                    </div>
-                  </td>
-                </tr>
-              )}
-              {deleteUserId === user.id && (
-                <tr>
-                  <td colSpan={6} style={{ padding: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.5rem 1rem", background: "var(--bg-card)", borderTop: "1px solid var(--border)" }}>
-                      <span>Are you sure you want to delete <strong>{user.full_name}</strong>? This action cannot be undone.</span>
-                      <button className="danger" onClick={() => void deleteUser(user)}>Yes, Delete</button>
-                      <button onClick={() => setDeleteUserId(null)}>Cancel</button>
-                    </div>
-                  </td>
-                </tr>
-              )}
-            </Fragment>
-          ))}
-        </tbody>
-      </table>
-      {selected ? (
-        <form className="card" onSubmit={(event) => void saveUser(event)}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", marginBottom: "0.75rem" }}>
-            <h2 style={{ margin: 0 }}>Edit {selected.unique_identifier}</h2>
-            {selected.app_role === "ADMIN" ? (
-              <AdminBadge size="sm" />
-            ) : (
-              <EmployeeBadge label={getEmployeeRoleLabel(selected)} />
-            )}
-          </div>
-          <label>
-            Full name
-            <input value={edit.full_name} onChange={(e) => setEdit({ ...edit, full_name: e.target.value })} minLength={1} maxLength={200} required />
-          </label>
-          <label>
-            Department
-            <select 
-              value={edit.department_id} 
-              onChange={(e) => setEdit({ ...edit, department_id: e.target.value })}
-              required={selected?.app_role !== "ADMIN"}
-            >
-              {selected?.app_role === "ADMIN" ? <option value="">None</option> : <option value="" disabled>Select a department...</option>}
-              {org?.departments.map((d) => (
-                <option key={d.id} value={d.id}>{d.name}</option>
-              ))}
-              <option value="__new__">+ Create new department...</option>
-            </select>
-          </label>
-          {edit.department_id === "__new__" && (
-            <div style={{ display: "flex", gap: "0.5rem", marginTop: "-0.5rem", marginBottom: "1rem" }}>
-              <input 
-                placeholder="New department name"
-                value={editDeptName}
-                onChange={(e) => setEditDeptName(e.target.value)}
-                style={{ flex: 1, margin: 0 }}
-              />
-              <button 
-                type="button" 
-                onClick={async () => {
-                  if (editDeptName.trim()) {
-                    const newId = await createDepartment(editDeptName.trim());
-                    if (newId) {
-                      setEdit({ ...edit, department_id: newId });
-                      setEditDeptName("");
-                    }
-                  }
-                }}
-              >
-                Add
-              </button>
-              <button type="button" className="danger" onClick={() => { setEdit({ ...edit, department_id: "" }); setEditDeptName(""); }}>Cancel</button>
+      {showCreatePanel ? (
+        <form className="enterprise-card" onSubmit={createUser}>
+          <div className="enterprise-card-header">
+            <div className="enterprise-card-title-wrap">
+              <div className="enterprise-card-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <line x1="19" y1="8" x2="19" y2="14" />
+                  <line x1="22" y1="11" x2="16" y2="11" />
+                </svg>
+              </div>
+              <div>
+                <h2 className="enterprise-card-title">Onboard new employee</h2>
+                <p className="enterprise-card-desc">Provision credentials and assign department-level document access.</p>
+              </div>
             </div>
-          )}
-          <p>Authorized documents: {String(selected.access_summary?.authorized_document_count ?? "")}</p>
-          <button type="submit">Save permissions</button>
+          </div>
+
+          <div className="enterprise-form-body">
+            <div className="form-grid">
+              <label>
+                <span className="field-label">Full name</span>
+                <input
+                  placeholder="e.g. Aarav Mehta"
+                  value={form.full_name}
+                  onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+                  minLength={1}
+                  maxLength={200}
+                  required
+                />
+              </label>
+
+              <label>
+                <span className="field-label">Work email</span>
+                <input
+                  type="email"
+                  placeholder="name@company.com"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  minLength={3}
+                  maxLength={320}
+                  required
+                />
+              </label>
+
+              <div>
+                <label>
+                  <span className="field-label">Temporary password</span>
+                  <div className="input-with-action">
+                    <input
+                      value={form.password}
+                      onChange={(e) => setForm({ ...form, password: e.target.value })}
+                      minLength={6}
+                      maxLength={256}
+                      pattern="(?=.*[A-Za-z])(?=.*\d).+"
+                      title="Password must be at least 6 characters and contain at least one letter and one number"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setForm((prev) => ({ ...prev, password: generateTempPassword() }))}
+                      title="Generate random temporary password"
+                    >
+                      Generate
+                    </button>
+                  </div>
+                </label>
+                <div className="field-hint">Min. 6 characters with letters and numbers.</div>
+              </div>
+
+              <div>
+                <label>
+                  <span className="field-label">Department</span>
+                  <select
+                    value={form.department_id}
+                    onChange={(e) => setForm({ ...form, department_id: e.target.value })}
+                    required
+                  >
+                    <option value="" disabled>Select a department...</option>
+                    {org?.departments.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                    <option value="__new__">+ Create new department...</option>
+                  </select>
+                </label>
+                {form.department_id === "__new__" && (
+                  <div className="inline-dept-box">
+                    <input
+                      placeholder="New department name"
+                      value={createDeptName}
+                      onChange={(e) => setCreateDeptName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (createDeptName.trim()) {
+                          const newId = await createDepartment(createDeptName.trim());
+                          if (newId) {
+                            setForm({ ...form, department_id: newId });
+                            setCreateDeptName("");
+                          }
+                        }
+                      }}
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setForm({ ...form, department_id: "" });
+                        setCreateDeptName("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="enterprise-form-footer">
+            <span className="footer-note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="16" x2="12" y2="12" />
+                <line x1="12" y1="8" x2="12.01" y2="8" />
+              </svg>
+              Employees are required to change their temporary password on first sign-in.
+            </span>
+            <button type="submit" className="btn-primary-sm" disabled={creating}>
+              {creating ? "Creating..." : "Create employee"}
+            </button>
+          </div>
         </form>
+      ) : null}
+
+      <div className="enterprise-card">
+        <div className="directory-toolbar">
+          <div>
+            <h2 className="enterprise-card-title">Employee directory</h2>
+            <p className="enterprise-card-desc">
+              Showing {filteredUsers.length} of {users.length} {users.length === 1 ? "member" : "members"}
+            </p>
+          </div>
+          <div className="directory-controls">
+            <div className="search-input-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
+              <input
+                type="search"
+                placeholder="Search name, email, ID, role..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search directory"
+              />
+            </div>
+            <select
+              className="filter-select"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as "all" | "active" | "inactive")}
+              aria-label="Filter by status"
+            >
+              <option value="all">All statuses</option>
+              <option value="active">Active only</option>
+              <option value="inactive">Disabled only</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="table-scroll">
+          <table className="directory-table">
+            <thead>
+              <tr>
+                <th>Employee ID</th>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="muted" style={{ textAlign: "center", padding: "1.5rem" }}>
+                    No matching employees found.
+                  </td>
+                </tr>
+              ) : (
+                filteredUsers.map((user) => (
+                  <Fragment key={user.id}>
+                    <tr>
+                      <td>
+                        <span className="user-id-chip">{user.unique_identifier}</span>
+                      </td>
+                      <td>
+                        <div className="user-cell">
+                          <span className="user-cell-avatar" aria-hidden="true">
+                            {getInitials(user.full_name)}
+                          </span>
+                          <strong>{user.full_name}</strong>
+                        </div>
+                      </td>
+                      <td>
+                        {user.app_role === "ADMIN" ? (
+                          <AdminBadge size="sm" />
+                        ) : (
+                          <EmployeeBadge label={getEmployeeRoleLabel(user)} />
+                        )}
+                      </td>
+                      <td className="muted">{user.email}</td>
+                      <td>
+                        <span className={`status-pill ${user.is_active ? "active" : "inactive"}`}>
+                          {user.is_active ? "Active" : "Disabled"}
+                        </span>
+                      </td>
+                      <td>
+                        <button className="linkish" onClick={() => void openUser(user.id)}>Edit</button>
+                        <button className="linkish" onClick={() => void toggleActive(user)}>
+                          {user.is_active ? "Disable" : "Enable"}
+                        </button>
+                        <button
+                          className="linkish"
+                          onClick={() => {
+                            setResetPasswordUserId(user.id);
+                            setResetPasswordInput("");
+                            setResetPasswordError(null);
+                            setDeleteUserId(null);
+                            setInfoMsg(null);
+                            setError(null);
+                          }}
+                        >
+                          Reset password
+                        </button>
+                        <button
+                          className="linkish danger"
+                          onClick={() => {
+                            setDeleteUserId(user.id);
+                            setResetPasswordUserId(null);
+                            setResetPasswordError(null);
+                            setInfoMsg(null);
+                            setError(null);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                    {resetPasswordUserId === user.id && (
+                      <tr>
+                        <td colSpan={6} style={{ padding: 0 }}>
+                          <div className="inline-action-panel">
+                            <div className="inline-action-row">
+                              <span>
+                                New temporary password for <strong>{user.full_name}</strong>:
+                              </span>
+                              <input
+                                type="text"
+                                value={resetPasswordInput}
+                                onChange={(e) => setResetPasswordInput(e.target.value)}
+                                placeholder="Min 6 chars, 1 letter, 1 number"
+                              />
+                              <button type="button" onClick={() => void submitResetPassword(user)}>
+                                Confirm Reset
+                              </button>
+                              <button type="button" className="btn-secondary" onClick={() => setResetPasswordUserId(null)}>
+                                Cancel
+                              </button>
+                            </div>
+                            {resetPasswordError && (
+                              <p className="error" style={{ margin: 0 }}>
+                                {resetPasswordError} <small>(Refresh page if you get error)</small>
+                              </p>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    {deleteUserId === user.id && (
+                      <tr>
+                        <td colSpan={6} style={{ padding: 0 }}>
+                          <div className="inline-action-panel" style={{ background: "#fef2f2", borderTopColor: "#fecaca" }}>
+                            <div className="inline-action-row">
+                              <span style={{ color: "#991b1b" }}>
+                                Are you sure you want to delete <strong>{user.full_name}</strong>? This action cannot be undone.
+                              </span>
+                              <button type="button" className="btn-danger" onClick={() => void deleteUser(user)}>
+                                Yes, Delete
+                              </button>
+                              <button type="button" className="btn-secondary" onClick={() => setDeleteUserId(null)}>
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {selected ? (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={(event) => void saveUser(event)}>
+            <div className="modal-header">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Edit {selected.unique_identifier}</h2>
+                {selected.app_role === "ADMIN" ? (
+                  <AdminBadge size="sm" />
+                ) : (
+                  <EmployeeBadge label={getEmployeeRoleLabel(selected)} />
+                )}
+              </div>
+              <button type="button" className="linkish" onClick={() => setSelected(null)} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <div className="modal-body">
+              <label>
+                <span className="field-label">Full name</span>
+                <input
+                  value={edit.full_name}
+                  onChange={(e) => setEdit({ ...edit, full_name: e.target.value })}
+                  minLength={1}
+                  maxLength={200}
+                  required
+                />
+              </label>
+              <div>
+                <label>
+                  <span className="field-label">Department</span>
+                  <select
+                    value={edit.department_id}
+                    onChange={(e) => setEdit({ ...edit, department_id: e.target.value })}
+                    required={selected?.app_role !== "ADMIN"}
+                  >
+                    {selected?.app_role === "ADMIN" ? (
+                      <option value="">None</option>
+                    ) : (
+                      <option value="" disabled>Select a department...</option>
+                    )}
+                    {org?.departments.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                    <option value="__new__">+ Create new department...</option>
+                  </select>
+                </label>
+                {edit.department_id === "__new__" && (
+                  <div className="inline-dept-box">
+                    <input
+                      placeholder="New department name"
+                      value={editDeptName}
+                      onChange={(e) => setEditDeptName(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (editDeptName.trim()) {
+                          const newId = await createDepartment(editDeptName.trim());
+                          if (newId) {
+                            setEdit({ ...edit, department_id: newId });
+                            setEditDeptName("");
+                          }
+                        }
+                      }}
+                    >
+                      Add
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => {
+                        setEdit({ ...edit, department_id: "" });
+                        setEditDeptName("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="info-badge" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span>Authorized documents</span>
+                <strong>{String(selected.access_summary?.authorized_document_count ?? 0)}</strong>
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn-secondary" onClick={() => setSelected(null)}>
+                Cancel
+              </button>
+              <button type="submit">Save permissions</button>
+            </div>
+          </form>
+        </div>
       ) : null}
     </div>
   );
