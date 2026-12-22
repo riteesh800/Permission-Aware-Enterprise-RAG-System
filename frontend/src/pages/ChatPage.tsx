@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { AuthApi, api, EmployeeApi, type Citation } from "../api";
 import { useAuth } from "../auth";
 import { AdminBadge } from "../components/AdminBadge";
+import { SidebarFooter } from "../components/SidebarFooter";
 
 type Message = { role: "user" | "assistant"; content: string; citations?: Citation[] };
 type Conversation = { id: string; title: string };
@@ -152,39 +153,38 @@ export function ChatPage() {
             </div>
             <span className="muted" style={{ fontSize: "0.8rem" }}>{user?.email}</span>
           </div>
-          
-          <button className="linkish" onClick={() => void logout()}>
-            Logout
-          </button>
         </div>
       </header>
       <div className="chat-layout">
         <aside className="sidebar" aria-label="Conversations">
-          <h2>History</h2>
-          {history.length === 0 ? <p className="muted">No conversations yet.</p> : null}
-          <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "0.5rem", overflow: "hidden" }}>
-            {history.map((item) => (
-              <li key={item.id} style={{ width: "100%", overflow: "hidden" }}>
-                <button 
-                  className="linkish" 
-                  onClick={() => void openConversation(item.id)}
-                  style={{ 
-                    display: "block", 
-                    width: "100%", 
-                    textAlign: "left", 
-                    whiteSpace: "nowrap", 
-                    overflow: "hidden", 
-                    textOverflow: "ellipsis",
-                    padding: "0.5rem",
-                    boxSizing: "border-box"
-                  }}
-                  title={item.title}
-                >
-                  {item.title}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <div className="sidebar-nav">
+            <h2>History</h2>
+            {history.length === 0 ? <p className="muted">No conversations yet.</p> : null}
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: "0.5rem", overflow: "hidden" }}>
+              {history.map((item) => (
+                <li key={item.id} style={{ width: "100%", overflow: "hidden" }}>
+                  <button 
+                    className="linkish" 
+                    onClick={() => void openConversation(item.id)}
+                    style={{ 
+                      display: "block", 
+                      width: "100%", 
+                      textAlign: "left", 
+                      whiteSpace: "nowrap", 
+                      overflow: "hidden", 
+                      textOverflow: "ellipsis",
+                      padding: "0.5rem",
+                      boxSizing: "border-box"
+                    }}
+                    title={item.title}
+                  >
+                    {item.title}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <SidebarFooter fullName={user?.full_name} email={user?.email} onLogout={() => void logout()} />
         </aside>
         <section className="chat-main">
           {messages.length === 0 ? (

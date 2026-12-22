@@ -182,14 +182,81 @@ input[type="checkbox"]:hover {
 /* ─── Sidebar ─── */
 .sidebar {
   background: white;
-  padding: 1rem;
   border-right: 1px solid #dce5ef;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.sidebar-nav {
+  flex: 1;
+  min-height: 0;
+  padding: 1rem;
   display: grid;
   align-content: start;
   gap: 0.6rem;
-  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.sidebar-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.75rem 0.85rem;
+  border-top: 1px solid #dce5ef;
+  background: white;
+}
+.sidebar-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #8c9aa3;
+  color: white;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+.sidebar-user-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: #102033;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-logout {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: none;
+  color: #475569;
+  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+.sidebar-logout svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.sidebar-logout:hover:not(:disabled) {
+  background: #fee2e2;
+  color: #b91c1c;
+  box-shadow: none;
+}
+.sidebar-logout:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
 }
 
 /* ─── Sidebar nav links (admin) ─── */
@@ -384,8 +451,8 @@ legend {
     grid-template-columns: 1fr;
     overflow: visible;
   }
-  .sidebar, .chat-main, .admin-main {
-    overflow-y: visible;
+  .sidebar, .sidebar-nav, .chat-main, .admin-main {
+    overflow: visible;
   }
 }
 
