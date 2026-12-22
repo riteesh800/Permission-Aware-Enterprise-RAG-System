@@ -12,6 +12,21 @@ type UserDetail = User & {
   access_summary?: Record<string, unknown>;
 };
 
+function getEmployeeRoleLabel(user: User): string {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const name of user.role_names || []) {
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(trimmed);
+    }
+  }
+  return unique.length > 0 ? unique.join(", ") : "EMPLOYEE";
+}
+
 export function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [org, setOrg] = useState<Org | null>(null);
@@ -352,7 +367,7 @@ export function UsersPage() {
                   {user.app_role === "ADMIN" ? (
                     <AdminBadge size="sm" />
                   ) : (
-                    <EmployeeBadge />
+                    <EmployeeBadge label={getEmployeeRoleLabel(user)} />
                   )}
                 </td>
                 <td>{user.email}</td>
@@ -422,7 +437,7 @@ export function UsersPage() {
             {selected.app_role === "ADMIN" ? (
               <AdminBadge size="sm" />
             ) : (
-              <EmployeeBadge />
+              <EmployeeBadge label={getEmployeeRoleLabel(selected)} />
             )}
           </div>
           <label>

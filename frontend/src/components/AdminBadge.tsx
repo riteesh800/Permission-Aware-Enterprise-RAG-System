@@ -14,10 +14,10 @@ export function AdminBadge({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
   );
 }
 
-export function EmployeeBadge() {
+export function EmployeeBadge({ label = "EMPLOYEE" }: { label?: string }) {
   return (
-    <span className="badge-employee" title="Standard Employee Account">
-      <span>EMPLOYEE</span>
+    <span className="badge-employee" title={label === "EMPLOYEE" ? "Standard Employee Account" : label}>
+      <span>{label}</span>
     </span>
   );
 }
