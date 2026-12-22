@@ -1,4 +1,5 @@
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { AuthApi, EmployeeApi, api, type Citation } from "../api";
 import { useAuth } from "../auth";
 import { AdminBadge } from "../components/AdminBadge";
@@ -17,6 +18,7 @@ const STARTER_PROMPTS = [
 
 export function ChatPage() {
   const { user, setUser } = useAuth();
+  const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -79,13 +81,20 @@ export function ChatPage() {
   }, [docsOpen]);
 
   async function logout() {
-    await AuthApi.logout();
-    setUser(null);
+    try {
+      await AuthApi.logout();
+    } catch {
+      // Clear local session even if server logout fails
+    } finally {
+      setUser(null);
+      navigate("/login");
+    }
   }
 
   async function submitQuery() {
     if (!query.trim() || busy) return;
     const text = query.trim();
+    const prevMessages = messages;
     setQuery("");
     setBusy(true);
     setError(null);
@@ -102,6 +111,8 @@ export function ChatPage() {
       ]);
       await loadData();
     } catch (err) {
+      setMessages(prevMessages);
+      setQuery(text);
       setError(err instanceof Error ? err.message : "Unable to process request");
     } finally {
       setBusy(false);
@@ -122,11 +133,15 @@ export function ChatPage() {
 
   async function openConversation(id: string) {
     setError(null);
-    const detail = await api<{ messages: Array<{ role: "user" | "assistant"; content: string; citations: Citation[] }> }>(
-      `/api/conversations/${id}`,
-    );
-    setConversationId(id);
-    setMessages(detail.messages);
+    try {
+      const detail = await api<{ messages: Array<{ role: "user" | "assistant"; content: string; citations: Citation[] }> }>(
+        `/api/conversations/${id}`,
+      );
+      setConversationId(id);
+      setMessages(detail.messages);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load conversation");
+    }
   }
 
   function startNewChat() {

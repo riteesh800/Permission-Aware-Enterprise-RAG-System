@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -108,7 +109,10 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def validation_handler(_request: Request, _exc: RequestValidationError):
-        return JSONResponse(status_code=400, content={"error": "Unable to process request", "details": _exc.errors()})
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Unable to process request", "details": jsonable_encoder(_exc.errors())},
+        )
 
     @app.exception_handler(Exception)
     async def unhandled(_request: Request, exc: Exception):

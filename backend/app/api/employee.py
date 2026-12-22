@@ -1,17 +1,17 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
-import os
-from pathlib import Path
 
 from app.audit.service import AuditService
 from app.authorization.service import AuthorizationService
+from app.config import get_settings
 from app.database import get_db
 from app.deps import get_current_user
 from app.models.document import Document
-from app.config import get_settings
 
 router = APIRouter(prefix="/api/employee", tags=["employee"])
 
@@ -53,7 +53,7 @@ def download_document(document_id: str, request: Request, user=Depends(get_curre
     full_path = (storage_root / doc.storage_path).resolve()
 
     # Prevent path traversal — resolved path must stay inside storage root
-    if not str(full_path).startswith(str(storage_root)):
+    if not full_path.is_relative_to(storage_root):
         raise HTTPException(status_code=403, detail="Access denied")
 
     if not full_path.exists():

@@ -50,6 +50,7 @@ def send_admin_otp(payload: SendOtpRequest, db: Session = Depends(get_db)):
         db.query(EmailOtp)
         .filter(
             EmailOtp.email == email,
+            EmailOtp.purpose == "admin_registration",
             EmailOtp.is_used.is_(False),
             EmailOtp.created_at >= one_min_ago,
         )
@@ -58,9 +59,10 @@ def send_admin_otp(payload: SendOtpRequest, db: Session = Depends(get_db)):
     if recent:
         raise HTTPException(status_code=429, detail="Please wait 60 seconds before requesting another code")
 
-    # Invalidate old unused OTPs for this email
+    # Invalidate old unused OTPs for this email and purpose
     db.query(EmailOtp).filter(
         EmailOtp.email == email,
+        EmailOtp.purpose == "admin_registration",
         EmailOtp.is_used.is_(False),
     ).update({"is_used": True})
 
@@ -78,6 +80,8 @@ def send_admin_otp(payload: SendOtpRequest, db: Session = Depends(get_db)):
     try:
         email_service.send_otp_email(email, otp_code)
     except Exception as exc:
+        otp_record.is_used = True
+        db.commit()
         logger.error("email_send_failed email=%s error=%s", email, exc)
         raise HTTPException(status_code=500, detail="Failed to send verification email. Please try again later.") from exc
 
@@ -85,7 +89,8 @@ def send_admin_otp(payload: SendOtpRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/delete-account/send-otp")
-def delete_account_send_otp(user=Depends(get_current_user), db: Session = Depends(get_db)):
+def delete_account_send_otp(request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    require_csrf(request)
     if user.app_role != AppRole.ADMIN.value:
         raise HTTPException(status_code=403, detail="Forbidden")
 
@@ -96,6 +101,7 @@ def delete_account_send_otp(user=Depends(get_current_user), db: Session = Depend
         db.query(EmailOtp)
         .filter(
             EmailOtp.email == email,
+            EmailOtp.purpose == "account_deletion",
             EmailOtp.is_used.is_(False),
             EmailOtp.created_at >= one_min_ago,
         )
@@ -106,6 +112,7 @@ def delete_account_send_otp(user=Depends(get_current_user), db: Session = Depend
 
     db.query(EmailOtp).filter(
         EmailOtp.email == email,
+        EmailOtp.purpose == "account_deletion",
         EmailOtp.is_used.is_(False),
     ).update({"is_used": True})
 
@@ -123,6 +130,8 @@ def delete_account_send_otp(user=Depends(get_current_user), db: Session = Depend
     try:
         email_service.send_otp_email(email, otp_code)
     except Exception as exc:
+        otp_record.is_used = True
+        db.commit()
         logger.error("email_send_failed email=%s error=%s", user.email, exc)
         raise HTTPException(status_code=500, detail="Failed to send verification email. Please try again later.") from exc
 
@@ -138,6 +147,12 @@ def verify_admin_registration(
 ):
     email = payload.email.lower().strip()
     full_name = payload.full_name.strip()
+    company_name = payload.company_name.strip()
+
+    if not full_name:
+        raise HTTPException(status_code=400, detail="Full name is required")
+    if not company_name:
+        raise HTTPException(status_code=400, detail="Company name is required")
 
     if not password_meets_policy(payload.password):
         raise HTTPException(
@@ -203,7 +218,7 @@ def verify_admin_registration(
     admin_id = str(uuid.uuid4())
     
     from app.models.org import Tenant
-    new_tenant = Tenant(id=admin_id, name=payload.company_name.strip())
+    new_tenant = Tenant(id=admin_id, name=company_name)
     db.add(new_tenant)
     db.flush()
 
@@ -272,6 +287,7 @@ def forgot_password_send_otp(payload: SendOtpRequest, db: Session = Depends(get_
         db.query(EmailOtp)
         .filter(
             EmailOtp.email == email,
+            EmailOtp.purpose == "password_reset",
             EmailOtp.is_used.is_(False),
             EmailOtp.created_at >= one_min_ago,
         )
@@ -280,9 +296,10 @@ def forgot_password_send_otp(payload: SendOtpRequest, db: Session = Depends(get_
     if recent:
         raise HTTPException(status_code=429, detail="Please wait 60 seconds before requesting another code")
 
-    # Invalidate old unused OTPs for this email
+    # Invalidate old unused OTPs for this email and purpose
     db.query(EmailOtp).filter(
         EmailOtp.email == email,
+        EmailOtp.purpose == "password_reset",
         EmailOtp.is_used.is_(False),
     ).update({"is_used": True})
 
@@ -300,6 +317,8 @@ def forgot_password_send_otp(payload: SendOtpRequest, db: Session = Depends(get_
     try:
         email_service.send_otp_email(email, otp_code)
     except Exception as exc:
+        otp_record.is_used = True
+        db.commit()
         logger.error("email_send_failed email=%s error=%s", payload.email, exc)
         raise HTTPException(status_code=500, detail="Failed to send verification email. Please try again later.") from exc
 

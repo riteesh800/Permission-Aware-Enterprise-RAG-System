@@ -28,33 +28,33 @@ def split_text(
     if not cleaned:
         return []
     paragraphs = [p.strip() for p in re.split(r"\n{2,}", cleaned) if p.strip()]
-    pieces: list[str] = []
+    pieces: list[tuple[str, bool]] = []
     buf = ""
     for para in paragraphs:
         if _approx_tokens(para) > chunk_size:
             if buf:
-                pieces.append(buf.strip())
+                pieces.append((buf.strip(), False))
                 buf = ""
             words = para.split()
             step = max(1, chunk_size - overlap)
-            for i in range(0, len(words), step):
-                pieces.append(" ".join(words[i : i + chunk_size]))
+            for sub_idx, i in enumerate(range(0, len(words), step)):
+                pieces.append((" ".join(words[i : i + chunk_size]), sub_idx > 0))
             continue
         if _approx_tokens(buf) + _approx_tokens(para) <= chunk_size:
             buf = f"{buf}\n\n{para}".strip()
         else:
             if buf:
-                pieces.append(buf)
+                pieces.append((buf, False))
             buf = para
     if buf:
-        pieces.append(buf)
+        pieces.append((buf, False))
 
     overlapped: list[str] = []
     prev_tail = ""
-    for piece in pieces:
-        combined = f"{prev_tail} {piece}".strip() if prev_tail else piece
+    for piece, already_overlapped in pieces:
+        combined = f"{prev_tail} {piece}".strip() if (prev_tail and not already_overlapped) else piece
         overlapped.append(combined)
-        words = combined.split()
+        words = piece.split()
         prev_tail = " ".join(words[-overlap:]) if overlap and len(words) > overlap else ""
 
     return [

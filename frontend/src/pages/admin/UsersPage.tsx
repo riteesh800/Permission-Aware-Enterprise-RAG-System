@@ -144,6 +144,10 @@ export function UsersPage() {
       setError("Full name and email are required");
       return;
     }
+    if (!form.department_id || form.department_id === "__new__") {
+      setError("Please add or select a department first");
+      return;
+    }
     if (users.some((u) => u.email.trim().toLowerCase() === normalizedEmail)) {
       setError("An employee with this email already exists");
       return;
@@ -171,36 +175,60 @@ export function UsersPage() {
   }
 
   async function openUser(id: string) {
-    const detail = await api<UserDetail>(`/api/admin/users/${id}`);
-    setSelected(detail);
-    setEdit({
-      full_name: detail.full_name,
-      department_id: detail.department_id || "",
-    });
-    setEditDeptName("");
+    setError(null);
+    try {
+      const detail = await api<UserDetail>(`/api/admin/users/${id}`);
+      setSelected(detail);
+      setEdit({
+        full_name: detail.full_name,
+        department_id: detail.department_id || "",
+      });
+      setEditDeptName("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load user details");
+    }
   }
 
   async function saveUser(event: FormEvent) {
     event.preventDefault();
     if (!selected) return;
-    await api(`/api/admin/users/${selected.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        full_name: edit.full_name,
-        department_id: edit.department_id || null,
-      }),
-    });
-    await refresh();
-    setInfoMsg(`Updated permissions for ${edit.full_name.trim()}.`);
-    setSelected(null);
+    setError(null);
+    const trimmedName = edit.full_name.trim();
+    if (!trimmedName) {
+      setError("Full name is required");
+      return;
+    }
+    if (edit.department_id === "__new__") {
+      setError("Please add or select a department first");
+      return;
+    }
+    try {
+      await api(`/api/admin/users/${selected.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          full_name: trimmedName,
+          department_id: edit.department_id || null,
+        }),
+      });
+      await refresh();
+      setInfoMsg(`Updated permissions for ${trimmedName}.`);
+      setSelected(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update user");
+    }
   }
 
   async function toggleActive(user: User) {
-    await api(`/api/admin/users/${user.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ is_active: !user.is_active }),
-    });
-    await refresh();
+    setError(null);
+    try {
+      await api(`/api/admin/users/${user.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: !user.is_active }),
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update user status");
+    }
   }
 
   async function submitResetPassword(user: User) {

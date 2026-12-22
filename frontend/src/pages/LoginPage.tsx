@@ -27,9 +27,15 @@ export function LoginPage({ initialPortal = "employee" }: Props) {
 
   // Portal selection: employee or admin
   const queryPortal = searchParams.get("portal");
-  const [portal, setPortal] = useState<"admin" | "employee">(
-    queryPortal === "admin" || initialPortal === "admin" ? "admin" : "employee"
-  );
+  const resolvedPortal: "admin" | "employee" =
+    queryPortal === "admin" || initialPortal === "admin" ? "admin" : "employee";
+  const [portal, setPortal] = useState<"admin" | "employee">(resolvedPortal);
+
+  useEffect(() => {
+    setPortal(resolvedPortal);
+    setError(null);
+    setInfoMsg(null);
+  }, [resolvedPortal]);
   
   // Toggle between landing info and auth form
   const [showForms, setShowForms] = useState(false);
@@ -86,6 +92,8 @@ export function LoginPage({ initialPortal = "employee" }: Props) {
     setOtpStep(false);
     setForgotStep(1);
     setOtp("");
+    setRegPassword("");
+    setRegConfirmPassword("");
   }
 
   // Handle standard Login (Employee or Admin)
@@ -108,9 +116,9 @@ export function LoginPage({ initialPortal = "employee" }: Props) {
         return;
       }
       if (portal === "employee" && result.user.app_role !== "EMPLOYEE") {
-        // Admin logging into employee portal gets redirected to admin
+        // Admin logging into employee portal gets redirected to admin (or password change)
         setUser(result.user);
-        navigate("/admin");
+        navigate(result.user.must_change_password ? "/change-password" : "/admin");
         return;
       }
 
@@ -244,6 +252,8 @@ export function LoginPage({ initialPortal = "employee" }: Props) {
     setError(null);
     try {
       await AuthApi.verifyAdminForgotPasswordOtp(regEmail, otp.trim());
+      setRegPassword("");
+      setRegConfirmPassword("");
       setForgotStep(3);
       setInfoMsg("Code verified! Please enter your new password.");
     } catch (err) {
@@ -592,6 +602,7 @@ export function LoginPage({ initialPortal = "employee" }: Props) {
                   type="button"
                   className="password-toggle"
                   onClick={() => setShowRegPassword(!showRegPassword)}
+                  aria-label={showRegPassword ? "Hide password" : "Show password"}
                   tabIndex={-1}
                 >
                   {showRegPassword ? (
@@ -773,6 +784,7 @@ export function LoginPage({ initialPortal = "employee" }: Props) {
                   type="button"
                   className="password-toggle"
                   onClick={() => setShowRegPassword(!showRegPassword)}
+                  aria-label={showRegPassword ? "Hide password" : "Show password"}
                   tabIndex={-1}
                 >
                   {showRegPassword ? (

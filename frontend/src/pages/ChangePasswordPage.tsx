@@ -11,9 +11,13 @@ export function ChangePasswordPage() {
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (busy) return;
+    setError(null);
+    setBusy(true);
     try {
       await AuthApi.changePassword(currentPassword, newPassword);
       const me = await AuthApi.me();
@@ -21,6 +25,8 @@ export function ChangePasswordPage() {
       navigate(me.app_role === "ADMIN" ? "/admin" : "/app");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to process request");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -89,7 +95,7 @@ export function ChangePasswordPage() {
             </button>
           </div>
         </label>
-        <button type="submit">Update password</button>
+        <button type="submit" disabled={busy}>{busy ? "Updating…" : "Update password"}</button>
       </form>
     </main>
   );

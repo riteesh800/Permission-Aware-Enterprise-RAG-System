@@ -65,9 +65,14 @@ export function AdminLayout() {
   }
 
   async function logout() {
-    await AuthApi.logout();
-    setUser(null);
-    navigate("/admin/login");
+    try {
+      await AuthApi.logout();
+    } catch {
+      // Clear local session even if server logout fails
+    } finally {
+      setUser(null);
+      navigate("/admin/login");
+    }
   }
 
   async function sendDeleteOtp() {

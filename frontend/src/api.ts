@@ -40,6 +40,34 @@ async function parseError(response: Response): Promise<string> {
   return "Unable to process request";
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function refreshSession(): Promise<boolean> {
+  if (!refreshInFlight) {
+    const csrf = csrfToken();
+    refreshInFlight = fetch("/api/auth/refresh", {
+      method: "POST",
+      headers: { "X-CSRF-Token": csrf || "" },
+      credentials: "include",
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
+const NO_REFRESH_PATHS = new Set([
+  "/api/auth/refresh",
+  "/api/auth/login",
+  "/api/auth/change-password",
+  "/api/auth/register-admin/verify",
+  "/api/auth/forgot-password/verify-otp",
+  "/api/auth/forgot-password/reset",
+]);
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData)) {
@@ -47,22 +75,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   let csrf = csrfToken();
   if (csrf) headers.set("X-CSRF-Token", csrf);
-  
+
   let response = await fetch(path, { ...init, headers, credentials: "include" });
-  
-  if (response.status === 401 && path !== "/api/auth/refresh" && path !== "/api/auth/login") {
-    // Attempt to refresh the session
-    const refreshRes = await fetch("/api/auth/refresh", {
-      method: "POST",
-      headers: { "X-CSRF-Token": csrf || "" },
-      credentials: "include"
-    });
-    
-    if (refreshRes.ok) {
-      // Re-fetch the new CSRF token if it changed
+
+  if (response.status === 401 && !NO_REFRESH_PATHS.has(path)) {
+    // Share a single in-flight refresh so concurrent 401s do not race token rotation
+    const refreshed = await refreshSession();
+    if (refreshed) {
       csrf = csrfToken();
       if (csrf) headers.set("X-CSRF-Token", csrf);
-      // Retry original request
       response = await fetch(path, { ...init, headers, credentials: "include" });
     }
   }

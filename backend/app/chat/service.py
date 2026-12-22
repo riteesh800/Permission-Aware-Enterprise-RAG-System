@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fastapi import HTTPException, status
@@ -11,8 +12,28 @@ from app.config import Settings, get_settings
 from app.llm.provider import INSUFFICIENT, SYSTEM_PROMPT, LLMProvider, build_llm_provider
 from app.models.conversation import Conversation, Message
 from app.models.user import User
-from app.retrieval.context import build_authorized_context, citations_from, relevant_authorized_chunks
+from app.retrieval.context import (
+    citations_from,
+    relevant_authorized_chunks,
+    select_authorized_context_chunks,
+)
 from app.retrieval.retriever import Retriever
+
+_INDIRECT_OBJECT_VERBS = {"tell", "give", "show", "send", "help", "list", "get", "fetch", "find", "share"}
+
+
+def _is_asking_about_self(lower_query: str) -> bool:
+    if "who am i" in lower_query or "about me" in lower_query:
+        return True
+    words = [word.strip("?,.!:;\"'()") for word in lower_query.split()]
+    for idx, word in enumerate(words):
+        if word in {"my", "i", "mine", "myself"}:
+            return True
+        if word == "me":
+            prev = words[idx - 1] if idx > 0 else ""
+            if prev not in _INDIRECT_OBJECT_VERBS:
+                return True
+    return False
 
 
 class ChatService:
@@ -52,7 +73,8 @@ class ChatService:
         # Enhance query with user name for better retrieval if they ask about themselves
         search_query = query
         lower_query = query.lower()
-        if any(word in lower_query.split() for word in ["my", "i", "me", "mine", "myself"]):
+        asking_about_self = _is_asking_about_self(lower_query)
+        if asking_about_self:
             search_query = f"{query} {user.full_name}"
 
         chunks, denied = self.retriever.retrieve(user, search_query)
@@ -61,12 +83,6 @@ class ChatService:
         self.db.refresh(db_user)
         if not db_user.is_active:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
-
-        # Only inject the profile context if they explicitly ask about themselves using self pronouns
-        asking_about_self = any(
-            word.strip("?,.!") in ["my", "i", "me", "mine", "myself"] 
-            for word in lower_query.split()
-        ) or "who am i" in lower_query
 
         if asking_about_self:
             from app.retrieval.retriever import AuthorizedChunk
@@ -83,7 +99,7 @@ class ChatService:
             )
             chunks.insert(0, profile_chunk)
 
-        context = build_authorized_context(chunks, self.settings)
+        context, used_chunks = select_authorized_context_chunks(chunks, self.settings)
         if not context:
             answer = INSUFFICIENT
             citations: list[dict] = []
@@ -94,19 +110,27 @@ class ChatService:
                 "If they ask about themselves (using 'I', 'me', 'my'), use their name to find relevant information in the context."
             )
             answer = self.llm.generate(personalized_prompt, context, query, history)
-            citations = citations_from(chunks)
+            citations = citations_from(used_chunks)
             if not answer.strip():
                 answer = INSUFFICIENT
                 citations = []
 
-        user_msg = Message(conversation_id=conversation.id, role="user", content=query)
+        now = datetime.now(UTC)
+        user_msg = Message(
+            conversation_id=conversation.id,
+            role="user",
+            content=query,
+            created_at=now,
+        )
         assistant_msg = Message(
             conversation_id=conversation.id,
             role="assistant",
             content=answer,
             citations_json=json.dumps(citations),
+            created_at=now + timedelta(microseconds=1),
         )
         self.db.add_all([user_msg, assistant_msg])
+        conversation.updated_at = now
         if conversation.title == "Conversation":
             conversation.title = query[:80]
         self.db.commit()
@@ -114,7 +138,7 @@ class ChatService:
             "conversation_id": conversation.id,
             "answer": answer,
             "citations": citations,
-            "result_count": len(chunks),
+            "result_count": len(used_chunks),
             "denied_result_count": denied,
         }
 

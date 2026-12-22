@@ -74,18 +74,26 @@ class IngestionService:
         )
 
         self.db.add(document)
-        self.db.flush()
-        for acl in acls:
-            self.db.add(
-                DocumentAcl(
-                    document_id=document.id,
-                    principal_type=acl["principal_type"],
-                    principal_id=acl.get("principal_id"),
-                    permission=acl.get("permission", "READ"),
-                    department_scoped=bool(acl.get("department_scoped", False)),
+        try:
+            self.db.flush()
+            for acl in acls:
+                self.db.add(
+                    DocumentAcl(
+                        document_id=document.id,
+                        principal_type=acl["principal_type"],
+                        principal_id=acl.get("principal_id"),
+                        permission=acl.get("permission", "READ"),
+                        department_scoped=bool(acl.get("department_scoped", False)),
+                    )
                 )
-            )
-        self.db.commit()
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         self.db.refresh(document)
         self.ingest_document(document, data, ext)
         return document
@@ -128,10 +136,14 @@ class IngestionService:
             document.version += 1
             self.db.commit()
         except Exception:
-            document.ingestion_status = IngestionStatus.FAILED.value
-            document.is_searchable = False
-            document.ingestion_error = "Ingestion failed"
-            self.db.commit()
+            self.db.rollback()
+            failed_doc = self.db.get(Document, document.id)
+            if failed_doc is not None:
+                failed_doc.ingestion_status = IngestionStatus.FAILED.value
+                failed_doc.is_searchable = False
+                failed_doc.ingestion_error = "Ingestion failed"
+                self.db.commit()
+                document = failed_doc
             # Do not re-raise; we want to return the document with FAILED status.
         return document
 
@@ -142,8 +154,17 @@ class IngestionService:
         return self.ingest_document(document, data, ext)
 
     def delete_document(self, document: Document) -> None:
+        storage_path = document.storage_path
         self.vectors.delete_document_chunks(document.id)
         self.db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).delete()
         self.db.query(DocumentAcl).filter(DocumentAcl.document_id == document.id).delete()
         self.db.delete(document)
         self.db.commit()
+        if storage_path:
+            storage_root = Path(self.settings.storage_path).resolve()
+            candidate = (storage_root / storage_path).resolve()
+            if candidate.is_relative_to(storage_root):
+                try:
+                    candidate.unlink(missing_ok=True)
+                except OSError:
+                    pass

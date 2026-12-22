@@ -52,12 +52,18 @@ function formatDate(isoString: string | null) {
 
 export function AuditPage() {
   const [logs, setLogs] = useState<Log[]>([]);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    void api<Log[]>("/api/admin/audit-logs").then(setLogs);
+    api<Log[]>("/api/admin/audit-logs")
+      .then(setLogs)
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Failed to load audit logs");
+      });
   }, []);
   return (
     <div>
       <h1>Audit logs</h1>
+      {error ? <p role="alert" className="error">{error}</p> : null}
       <table>
         <thead>
           <tr>

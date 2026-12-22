@@ -55,7 +55,7 @@ class AuthorizationService:
             return AccessDecision(False, "cross_tenant_denied")
         if document.ingestion_status == IngestionStatus.DISABLED.value:
             return AccessDecision(False, "disabled")
-        if not document.is_searchable and document.ingestion_status != IngestionStatus.COMPLETED.value:
+        if not document.is_searchable or document.ingestion_status != IngestionStatus.COMPLETED.value:
             return AccessDecision(False, "not_searchable")
 
         acls = list(document.acls) if document.acls is not None else []

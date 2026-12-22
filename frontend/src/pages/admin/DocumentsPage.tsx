@@ -41,12 +41,22 @@ function getStatusPillClass(status: string): string {
 }
 
 function formatAclSummary(acls: Acl[]): string {
-  const deptCount = acls.filter((a) => a.principal_type === "DEPARTMENT").length;
-  const userCount = acls.filter((a) => a.principal_type === "USER").length;
-  if (deptCount === 0 && userCount === 0) return "Restricted (Admin only)";
+  const allows = acls.filter((a) => a.permission !== "DENY_READ");
+  const denyCount = acls.filter((a) => a.permission === "DENY_READ").length;
+  const hasPublic = allows.some((a) => a.principal_type === "PUBLIC");
+  const deptCount = allows.filter((a) => a.principal_type === "DEPARTMENT").length;
+  const userCount = allows.filter((a) => a.principal_type === "USER").length;
+  const roleCount = allows.filter((a) => a.principal_type === "ROLE").length;
+  const groupCount = allows.filter((a) => a.principal_type === "GROUP").length;
+
   const parts: string[] = [];
+  if (hasPublic) parts.push("Public");
   if (deptCount > 0) parts.push(`${deptCount} ${deptCount === 1 ? "dept" : "depts"}`);
+  if (roleCount > 0) parts.push(`${roleCount} ${roleCount === 1 ? "role" : "roles"}`);
+  if (groupCount > 0) parts.push(`${groupCount} ${groupCount === 1 ? "group" : "groups"}`);
   if (userCount > 0) parts.push(`${userCount} ${userCount === 1 ? "user" : "users"}`);
+  if (denyCount > 0) parts.push(`${denyCount} ${denyCount === 1 ? "deny" : "denies"}`);
+  if (parts.length === 0) return "Restricted (Admin only)";
   return parts.join(" · ");
 }
 
@@ -245,17 +255,26 @@ export function DocumentsPage() {
   async function upload(event: FormEvent) {
     event.preventDefault();
     if (!file || uploading) return;
+    const cleanTitle = title.trim();
+    if (!cleanTitle) {
+      setError("Document title is required");
+      return;
+    }
     setError(null);
     setInfoMsg(null);
     setUploading(true);
     const body = new FormData();
     body.append("file", file);
-    body.append("title", title);
+    body.append("title", cleanTitle);
     body.append("document_type", "file");
     body.append("acls_json", JSON.stringify(uploadAcls));
     try {
-      await api("/api/admin/documents", { method: "POST", body });
-      setInfoMsg(`Document "${title}" uploaded and queued for ingestion.`);
+      const created = await api<Doc>("/api/admin/documents", { method: "POST", body });
+      if (created.ingestion_status.toUpperCase() === "FAILED") {
+        setError(`Document "${cleanTitle}" was saved, but ingestion failed: ${created.ingestion_error || "unknown error"}.`);
+      } else {
+        setInfoMsg(`Document "${cleanTitle}" uploaded and indexed.`);
+      }
       setTitle("");
       setFile(null);
       setUploadAcls([]);
@@ -269,14 +288,20 @@ export function DocumentsPage() {
   }
 
   async function openDoc(id: string) {
-    const doc = await api<Doc>(`/api/admin/documents/${id}`);
-    setSelected(doc);
-    setEditAcls(doc.acls.map((a) => ({ ...a })));
+    setError(null);
+    try {
+      const doc = await api<Doc>(`/api/admin/documents/${id}`);
+      setSelected(doc);
+      setEditAcls(doc.acls.map((a) => ({ ...a })));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load document policy");
+    }
   }
 
   async function saveAcls(event: FormEvent) {
     event.preventDefault();
     if (!selected || savingAcls) return;
+    setError(null);
     setSavingAcls(true);
     try {
       await api(`/api/admin/documents/${selected.id}`, {
@@ -294,16 +319,26 @@ export function DocumentsPage() {
   }
 
   async function reindex(id: string) {
-    await api(`/api/admin/documents/${id}/reindex`, { method: "POST" });
-    await refresh();
+    setError(null);
+    try {
+      await api(`/api/admin/documents/${id}/reindex`, { method: "POST" });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to re-index document");
+    }
   }
 
   async function toggleDisable(id: string, disable: boolean) {
-    await api(`/api/admin/documents/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ disabled: disable }),
-    });
-    await refresh();
+    setError(null);
+    try {
+      await api(`/api/admin/documents/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ disabled: disable }),
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update document status");
+    }
   }
 
   async function deleteDoc(doc: Doc) {

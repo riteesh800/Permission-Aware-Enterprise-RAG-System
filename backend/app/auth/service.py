@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, Request, Response, status
 from sqlalchemy.orm import Session, joinedload
@@ -74,14 +75,16 @@ class AuthenticationService:
             if user is not None:
                 user.failed_login_count += 1
                 if user.failed_login_count >= settings.login_max_attempts:
-                    from datetime import timedelta
-
                     user.locked_until = datetime.now(UTC) + timedelta(seconds=settings.login_lockout_seconds)
                 self.db.commit()
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=GENERIC_AUTH_ERROR)
 
-        if user.locked_until and user.locked_until > datetime.now(UTC):
-            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many attempts")
+        if user.locked_until:
+            locked_until = user.locked_until
+            if locked_until.tzinfo is None:
+                locked_until = locked_until.replace(tzinfo=UTC)
+            if locked_until > datetime.now(UTC):
+                raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many attempts")
         if not user.is_active:
             login_throttle.register_failure(client_key)
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=GENERIC_AUTH_ERROR)
@@ -256,8 +259,15 @@ class AuthenticationService:
         response.set_cookie(CSRF_COOKIE, csrf, max_age=self.settings.refresh_token_days * 86400, **csrf_kwargs)
 
     def clear_cookies(self, response: Response) -> None:
+        kwargs: dict = {
+            "path": "/",
+            "secure": self.settings.cookie_secure,
+            "samesite": self.settings.cookie_samesite,
+        }
+        if self.settings.cookie_domain:
+            kwargs["domain"] = self.settings.cookie_domain
         for name in (ACCESS_COOKIE, REFRESH_COOKIE, CSRF_COOKIE):
-            response.delete_cookie(name, path="/")
+            response.delete_cookie(name, **kwargs)
 
 
 def current_user_from_request(db: Session, request: Request, settings: Settings) -> AuthUser:
@@ -274,7 +284,11 @@ def current_user_from_request(db: Session, request: Request, settings: Settings)
     user = db.get(User, payload.get("sub"))
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
-    if int(payload.get("tv", -1)) != user.permission_version:
+    try:
+        token_version = int(payload.get("tv", -1))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized") from None
+    if token_version != user.permission_version:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
     return AuthenticationService(db, settings).to_auth_user(user)
 
@@ -284,7 +298,7 @@ def require_csrf(request: Request) -> None:
         return
     cookie = request.cookies.get(CSRF_COOKIE)
     header = request.headers.get("X-CSRF-Token")
-    if not cookie or not header or cookie != header:
+    if not cookie or not header or not hmac.compare_digest(cookie, header):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
 
 

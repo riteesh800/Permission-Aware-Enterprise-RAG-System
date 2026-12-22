@@ -1,6 +1,12 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from jose import JWTError, jwt
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.audit.service import AuditService
@@ -9,11 +15,21 @@ from app.config import get_settings
 from app.database import get_db
 from app.deps import get_admin_user, get_admin_user_readonly
 from app.models.audit import AuditLog
-from app.models.document import Document
-from app.models.enums import IngestionStatus, AppRole
-from app.models.org import Department, Group, Role, UserGroup, UserRole
+from app.models.document import Document, DocumentAcl
+from app.models.enums import AppRole, IngestionStatus, PrincipalType
+from app.models.org import Department, Group, Role, Tenant, UserGroup, UserRole
+from app.models.otp import EmailOtp
 from app.models.user import User
-from app.schemas import CreateUserRequest, DeleteUserRequest, PatchUserRequest, ResetPasswordRequest, UserPublic, CreateDepartmentRequest, VerifyDeleteRequest
+from app.schemas import (
+    CreateDepartmentRequest,
+    CreateUserRequest,
+    DeleteUserRequest,
+    PatchUserRequest,
+    ResetPasswordRequest,
+    UserPublic,
+    VerifyDeleteRequest,
+)
+from app.security.crypto import hash_token, verify_password
 from app.users.service import UserService
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -30,6 +46,7 @@ def _public(user: User, db: Session) -> dict:
         department_id=auth.department_id,
         is_active=auth.is_active,
         must_change_password=auth.must_change_password,
+        company_name=auth.company_name,
         role_names=auth.role_names,
         group_names=auth.group_names,
         role_ids=auth.role_ids,
@@ -90,20 +107,43 @@ def org(admin=Depends(get_admin_user_readonly), db: Session = Depends(get_db)):
 @router.post("/org/departments")
 def create_department(
     payload: CreateDepartmentRequest,
+    request: Request,
     db: Session = Depends(get_db),
     admin=Depends(get_admin_user),
 ):
     admin_tenant = admin.tenant_id or admin.id
-    import uuid
+    dept_name = payload.name.strip()
+    if not dept_name:
+        raise HTTPException(status_code=400, detail="Department name is required")
+    existing = (
+        db.query(Department.id)
+        .filter(Department.tenant_id == admin_tenant, Department.name == dept_name)
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(status_code=400, detail="A department with this name already exists")
     new_dept = Department(
         id=str(uuid.uuid4()),
         tenant_id=admin_tenant,
-        name=payload.name,
-        description=payload.description
+        name=dept_name,
+        description=payload.description,
     )
     db.add(new_dept)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="A department with this name already exists") from exc
     db.refresh(new_dept)
+    AuditService(db).record(
+        actor_user_id=admin.id,
+        tenant_id=admin_tenant,
+        action="create_department",
+        request_id=request.headers.get("X-Request-ID", "admin"),
+        status="SUCCESS",
+        secret=get_settings().session_secret,
+        detail=new_dept.name,
+    )
     return {"id": new_dept.id, "name": new_dept.name, "description": new_dept.description}
 
 
@@ -251,15 +291,10 @@ def verify_delete_user(
         raise HTTPException(status_code=400, detail="Must provide password or otp")
 
     if payload.password:
-        from app.security.crypto import verify_password
         user = db.get(User, admin.id)
         if not user or not verify_password(payload.password, user.password_hash):
             raise HTTPException(status_code=400, detail="Invalid password")
     elif payload.otp:
-        from app.models.otp import EmailOtp
-        from datetime import UTC, datetime
-        from app.security.crypto import hash_token
-        
         email = admin.email.lower().strip()
         otp_record = (
             db.query(EmailOtp)
@@ -293,10 +328,6 @@ def verify_delete_user(
         otp_record.is_used = True
         db.commit()
 
-    import secrets
-    from datetime import timedelta, datetime, UTC
-    from jose import jwt
-    from app.config import get_settings
     now = datetime.now(UTC)
     settings = get_settings()
     token = jwt.encode({
@@ -313,6 +344,7 @@ def verify_delete_user(
 def delete_user(
     user_id: str,
     request: Request,
+    response: Response,
     payload: DeleteUserRequest | None = None,
     db: Session = Depends(get_db),
     admin=Depends(get_admin_user),
@@ -326,7 +358,6 @@ def delete_user(
         if not payload or not payload.token:
             raise HTTPException(status_code=400, detail="Missing deletion verification token")
         
-        from jose import jwt, JWTError
         settings = get_settings()
         try:
             decoded = jwt.decode(payload.token, settings.jwt_secret, algorithms=["HS256"])
@@ -346,21 +377,27 @@ def delete_user(
         users_to_delete = db.query(User).filter(User.tenant_id == admin_tenant).all()
         for u in users_to_delete:
             db.delete(u)
+        db.flush()
             
         db.query(Department).filter(Department.tenant_id == admin_tenant).delete(synchronize_session=False)
         db.query(Role).filter(Role.tenant_id == admin_tenant).delete(synchronize_session=False)
         db.query(Group).filter(Group.tenant_id == admin_tenant).delete(synchronize_session=False)
         
-        from app.models.org import Tenant
         tenant = db.get(Tenant, admin_tenant)
         if tenant:
             db.delete(tenant)
             
         db.commit()
+        AuthenticationService(db, settings).clear_cookies(response)
     else:
+        deleted_name = user.full_name
         db.query(Document).filter(Document.owner_user_id == user_id).update(
             {"owner_user_id": None}, synchronize_session="fetch"
         )
+        db.query(DocumentAcl).filter(
+            DocumentAcl.principal_type == PrincipalType.USER.value,
+            DocumentAcl.principal_id == user_id,
+        ).delete(synchronize_session=False)
         db.delete(user)
         db.commit()
 
@@ -371,7 +408,7 @@ def delete_user(
             request_id=request.headers.get("X-Request-ID", "admin"),
             status="SUCCESS",
             secret=get_settings().session_secret,
-            detail=user.full_name,
+            detail=deleted_name,
         )
     return {"ok": True}
 

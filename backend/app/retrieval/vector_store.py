@@ -86,15 +86,15 @@ class SqlVectorStore(VectorStore):
         self.db.flush()
         if not self._use_pgvector():
             return
-        for chunk, embedding in zip(chunks, embeddings, strict=True):
-            try:
-                self.db.execute(
-                    text("UPDATE document_chunks SET embedding = CAST(:v AS vector) WHERE id = :id"),
-                    {"v": _vector_literal(embedding), "id": chunk.id},
-                )
-            except Exception:
-                self.db.rollback()
-                return
+        try:
+            with self.db.begin_nested():
+                for chunk, embedding in zip(chunks, embeddings, strict=True):
+                    self.db.execute(
+                        text("UPDATE document_chunks SET embedding = CAST(:v AS vector) WHERE id = :id"),
+                        {"v": _vector_literal(embedding), "id": chunk.id},
+                    )
+        except Exception:
+            return
         self.db.flush()
 
     def delete_document_chunks(self, document_id: str) -> None:
@@ -132,15 +132,16 @@ class SqlVectorStore(VectorStore):
                 LIMIT :k
                 """
             ).bindparams(bindparam("ids", expanding=True))
-            result = self.db.execute(
-                stmt,
-                {
-                    "ids": tuple(allowed_document_ids),
-                    "q": _vector_literal(query_embedding),
-                    "k": top_k,
-                },
-            )
-            ids = [row[0] for row in result]
+            with self.db.begin_nested():
+                result = self.db.execute(
+                    stmt,
+                    {
+                        "ids": tuple(allowed_document_ids),
+                        "q": _vector_literal(query_embedding),
+                        "k": top_k,
+                    },
+                )
+                ids = [row[0] for row in result]
         except Exception:
             return None
         if not ids:
@@ -158,6 +159,8 @@ class SqlVectorStore(VectorStore):
             if chunk is None or not chunk.embedding_json:
                 continue
             vec = np.array(json.loads(chunk.embedding_json), dtype=np.float64)
+            if vec.shape != q.shape:
+                continue
             n = np.linalg.norm(vec)
             score = float(np.dot(q, vec / n)) if n else 1.0 / (rank + 1)
             hits.append(_to_hit(chunk, score))
@@ -187,6 +190,8 @@ class SqlVectorStore(VectorStore):
             if not chunk.embedding_json:
                 continue
             vec = np.array(json.loads(chunk.embedding_json), dtype=np.float64)
+            if vec.shape != q.shape:
+                continue
             n = np.linalg.norm(vec)
             if n == 0:
                 continue

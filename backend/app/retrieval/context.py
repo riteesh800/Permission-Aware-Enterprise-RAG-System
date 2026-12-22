@@ -45,11 +45,15 @@ def relevant_authorized_chunks(query: str, chunks: list[AuthorizedChunk]) -> lis
     return matched
 
 
-def build_authorized_context(chunks: list[AuthorizedChunk], settings: Settings | None = None) -> str:
+def select_authorized_context_chunks(
+    chunks: list[AuthorizedChunk],
+    settings: Settings | None = None,
+) -> tuple[str, list[AuthorizedChunk]]:
     settings = settings or get_settings()
     if not chunks:
-        return ""
+        return "", []
     parts: list[str] = []
+    included: list[AuthorizedChunk] = []
     used = 0
     for idx, chunk in enumerate(chunks, start=1):
         block = (
@@ -66,8 +70,14 @@ def build_authorized_context(chunks: list[AuthorizedChunk], settings: Settings |
         if used + tokens > settings.max_context_tokens:
             break
         parts.append(block)
+        included.append(chunk)
         used += tokens
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), included
+
+
+def build_authorized_context(chunks: list[AuthorizedChunk], settings: Settings | None = None) -> str:
+    context, _ = select_authorized_context_chunks(chunks, settings)
+    return context
 
 
 def citations_from(chunks: list[AuthorizedChunk]) -> list[dict]:
